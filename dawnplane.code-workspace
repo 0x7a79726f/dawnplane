@@ -1,0 +1,96 @@
+{
+    "folders": [
+        {
+            "name": "root",
+            "path": ".",
+        },
+        {
+            "name": "server",
+            "path": "server",
+        },
+        {
+            "name": "web",
+            "path": "web",
+        },
+    ],
+    "settings": {
+        "[rust]": {
+            "editor.defaultFormatter": "rust-lang.rust-analyzer",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[toml]": {
+            "editor.defaultFormatter": "tamasfe.even-better-toml",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[html]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[css]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[scss]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[json]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[jsonc]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[markdown]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[javascript]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[typescript]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[vue]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "[yaml]": {
+            "editor.defaultFormatter": "esbenp.prettier-vscode",
+            "editor.formatOnSave": true,
+            "files.insertFinalNewline": true,
+        },
+        "files.associations": {
+            "*.css": "tailwindcss",
+        },
+        "editor.quickSuggestions": {
+            "strings": "on",
+        },
+        "tailwindCSS.classAttributes": ["class", "ui"],
+        "tailwindCSS.classFunctions": ["defineAppConfig"],
+        "chat.disableAIFeatures": false,
+    },
+    "extensions": {
+        "recommendations": [
+            "rust-lang.rust-analyzer",
+            "tamasfe.even-better-toml",
+            "esbenp.prettier-vscode",
+            "Vue.volar",
+            "github.vscode-github-actions",
+        ],
+    },
+}

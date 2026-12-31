@@ -1,0 +1,16 @@
+services:
+    postgres:
+        image: docker.io/library/postgres:18
+        container_name: dawnplane_postgres
+        environment:
+            POSTGRES_USER: dawnplane
+            POSTGRES_PASSWORD: dawnplane
+            POSTGRES_DB: dawnplane
+        ports:
+            - "5432:5432"
+        volumes:
+            - postgres_data:/var/lib/postgresql/18/docker
+
+volumes:
+    postgres_data:
+        name: dawnplane_postgres_data

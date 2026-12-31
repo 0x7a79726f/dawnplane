@@ -1,0 +1,9 @@
+[tools]
+rust = "stable"
+
+[tasks."dev:environment"]
+dir = "{{config_root}}/.."
+run = "podman compose -f container-compose.dev.yaml up"
+
+[tasks."dev:environment:rm"]
+run = "podman rm -f dawnplane_postgres; podman volume rm dawnplane_postgres_data"
