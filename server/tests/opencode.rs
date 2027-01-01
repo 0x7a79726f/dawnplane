@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -10,8 +12,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use dawnplane::agent_runtimes::{AgentRuntimeError, AgentRuntimeRegistry};
+use dawnplane::infrastructure::postgres::schema::{columns::*, tables::*};
 use dawnplane::models::{
-    ActorKind, Agent, AgentCreatable, AgentInvocable, RunStatus, TaskStatus, ValidationError,
+    ActorKind, Agent, AgentCreatable, AgentInvocable, AgentRuntime, AgentRuntimeCreatable,
+    RunStatus, SessionStatus, TaskStatus, ValidationError,
 };
 use dawnplane::operations::{self, OperationError, ProcessAgentRunError};
 use serde_json::{Value, json};
@@ -107,54 +111,60 @@ async fn create_task(
     task_location: Option<&str>,
 ) -> Uuid {
     let creator_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO dawnplane_actors (id, kind) VALUES ($1, $2)")
+    let sql = format!("INSERT INTO {ACTORS} ({ID}, {KIND}) VALUES ($1, $2)");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(creator_id)
-        .bind(ActorKind::Human.as_str())
+        .bind(ActorKind::Human)
         .execute(pool)
         .await
         .unwrap();
     let project_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_projects (id, organization_id, name, location) \
-         VALUES ($1, $2, 'Test', $3)",
-    )
-    .bind(project_id)
-    .bind(organization_id)
-    .bind(project_location)
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {PROJECTS} ({ID}, {ORGANIZATION_ID}, {NAME}, {LOCATION}) \
+         VALUES ($1, $2, 'Test', $3)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(project_id)
+        .bind(organization_id)
+        .bind(project_location)
+        .execute(pool)
+        .await
+        .unwrap();
     let conversation_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_conversations (id, organization_id, title) VALUES ($1, $2, 'Task')",
-    )
-    .bind(conversation_id)
-    .bind(organization_id)
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {CONVERSATIONS} ({ID}, {ORGANIZATION_ID}, {TITLE}) \
+         VALUES ($1, $2, 'Task')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(conversation_id)
+        .bind(organization_id)
+        .execute(pool)
+        .await
+        .unwrap();
     let task_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_tasks \
-         (id, project_id, conversation_id, title, status, created_by_actor_id, location, organization_id) \
-         VALUES ($1, $2, $3, 'Task', $4, $5, $6, $7)",
-    )
-    .bind(task_id)
-    .bind(project_id)
-    .bind(conversation_id)
-    .bind(TaskStatus::Pending.as_str())
-    .bind(creator_id)
-    .bind(task_location)
-    .bind(organization_id)
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {TASKS} \
+         ({ID}, {PROJECT_ID}, {CONVERSATION_ID}, {TITLE}, {STATUS}, {CREATED_BY_ACTOR_ID}, {LOCATION}, {ORGANIZATION_ID}) \
+         VALUES ($1, $2, $3, 'Task', $4, $5, $6, $7)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(task_id)
+        .bind(project_id)
+        .bind(conversation_id)
+        .bind(TaskStatus::Pending)
+        .bind(creator_id)
+        .bind(task_location)
+        .bind(organization_id)
+        .execute(pool)
+        .await
+        .unwrap();
     task_id
 }
 
 async fn create_organization(pool: &PgPool) -> Uuid {
     let organization_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO dawnplane_organizations (id, name) VALUES ($1, 'Org')")
+    let sql = format!("INSERT INTO {ORGANIZATIONS} ({ID}, {NAME}) VALUES ($1, 'Org')");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(organization_id)
         .execute(pool)
         .await
@@ -170,7 +180,7 @@ fn test_agent(config: Value) -> Agent {
         actor_id: Uuid::new_v4(),
         name: "coder".into(),
         description: String::new(),
-        runtime: "opencode".into(),
+        agent_runtime_id: Uuid::new_v4(),
         config,
         enabled: true,
         is_archived: false,
@@ -179,33 +189,102 @@ fn test_agent(config: Value) -> Agent {
     }
 }
 
+fn test_runtime(base_url: &str) -> AgentRuntime {
+    let now = Utc::now();
+    AgentRuntime {
+        id: Uuid::new_v4(),
+        organization_id: Uuid::new_v4(),
+        name: "opencode".into(),
+        kind: "opencode".into(),
+        config: json!({ "base_url": base_url }),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+async fn create_opencode_runtime(
+    pool: &PgPool,
+    registry: &AgentRuntimeRegistry,
+    organization_id: Uuid,
+    base_url: &str,
+) -> AgentRuntime {
+    operations::create_agent_runtime(
+        pool,
+        registry,
+        AgentRuntimeCreatable {
+            organization_id,
+            name: format!("opencode-{}", Uuid::new_v4()),
+            kind: "opencode".into(),
+            config: Some(json!({ "base_url": base_url })),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn create_opencode_agent(
+    pool: &PgPool,
+    registry: &AgentRuntimeRegistry,
+    organization_id: Uuid,
+    agent_runtime_id: Uuid,
+    name: &str,
+    config: Option<Value>,
+) -> Agent {
+    operations::create_agent(
+        pool,
+        registry,
+        AgentCreatable {
+            organization_id,
+            name: name.into(),
+            description: String::new(),
+            agent_runtime_id,
+            config,
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn opencode_runtime_creates_session_invokes_and_interrupts() {
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
-    let runtime = registry.get("opencode").unwrap();
-    let agent = test_agent(json!({
-        "base_url": base_url.as_str(),
-        "agent": "build"
-    }));
-    assert!(registry.validate_config("opencode", &agent.config).is_ok());
+    let adapter = registry.get("opencode").unwrap();
+    let runtime = test_runtime(base_url.as_str());
+    let agent = test_agent(json!({ "agent": "build" }));
+    assert!(
+        registry
+            .validate_runtime_config("opencode", &runtime.config)
+            .is_ok()
+    );
+    assert!(
+        registry
+            .validate_agent_config("opencode", &agent.config)
+            .is_ok()
+    );
     let id = Uuid::new_v4();
-    let session_id = runtime
-        .ensure_session(&agent, id, "/workspace")
+    let session_id = adapter
+        .ensure_session(&runtime, &agent, id, "/workspace")
         .await
         .unwrap();
     assert_eq!(session_id, format!("ses_{}", id.simple()));
     let create_body = stub.last_create_body.lock().unwrap().clone();
     assert_eq!(create_body["location"]["directory"], "/workspace");
     assert_eq!(create_body["agent"], "build");
-    let output = runtime
-        .invoke(&agent, &session_id, Uuid::new_v4(), "Fix it")
+    let output = adapter
+        .invoke(&runtime, &agent, &session_id, Uuid::new_v4(), "Fix it")
         .await
         .unwrap();
     assert_eq!(output["text"], "Done");
     assert_eq!(output["message_id"], "msg_assistant");
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 1);
-    assert!(runtime.interrupt(&agent, &session_id).await.unwrap());
+    assert!(
+        adapter
+            .interrupt(&runtime, &agent, &session_id)
+            .await
+            .unwrap()
+    );
     let error = registry.get("missing").err().unwrap();
     assert!(matches!(error, AgentRuntimeError::Unsupported(_)));
 }
@@ -222,20 +301,10 @@ async fn agent_invocation_queues_and_processes_runs_by_session(pool: PgPool) {
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let task_id = create_task(&pool, organization_id, "/workspace", None).await;
     let first = operations::invoke_agent(
         &pool,
@@ -248,7 +317,7 @@ async fn agent_invocation_queues_and_processes_runs_by_session(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert_eq!(first.status, RunStatus::Queued.as_str());
+    assert_eq!(first.status, RunStatus::Queued);
     operations::process_agent_run(&pool, &registry, first.id)
         .await
         .unwrap();
@@ -256,7 +325,7 @@ async fn agent_invocation_queues_and_processes_runs_by_session(pool: PgPool) {
         .await
         .unwrap();
     let first = operations::get_run(&pool, first.id).await.unwrap();
-    assert_eq!(first.status, RunStatus::Succeeded.as_str());
+    assert_eq!(first.status, RunStatus::Succeeded);
     assert_eq!(first.output.unwrap()["text"], "Done");
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 1);
     let second = operations::invoke_agent(
@@ -274,23 +343,25 @@ async fn agent_invocation_queues_and_processes_runs_by_session(pool: PgPool) {
         .await
         .unwrap();
     let second = operations::get_run(&pool, second.id).await.unwrap();
-    assert_eq!(second.status, RunStatus::Succeeded.as_str());
+    assert_eq!(second.status, RunStatus::Succeeded);
     assert_eq!(stub.sessions.lock().unwrap().len(), 1);
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 2);
-    let sessions: Vec<(Option<String>, String, String)> = sqlx::query_as(
-        "SELECT runtime_session_id, status, location FROM dawnplane_agent_sessions \
-         WHERE agent_id = $1",
-    )
-    .bind(agent.id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "SELECT {RUNTIME_SESSION_ID}, {STATUS}, {LOCATION} FROM {AGENT_SESSIONS} \
+         WHERE {AGENT_ID} = $1"
+    );
+    let sessions: Vec<(Option<String>, SessionStatus, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(agent.id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     assert_eq!(sessions.len(), 1);
     assert_eq!(
         sessions[0].0,
         Some(format!("ses_{}", first.session_id.simple()))
     );
-    assert_eq!(sessions[0].1, "idle");
+    assert_eq!(sessions[0].1, SessionStatus::Idle);
     assert_eq!(sessions[0].2, "/workspace");
     stub.fail_next_prompt.store(true, Ordering::SeqCst);
     let failed = operations::invoke_agent(
@@ -308,15 +379,73 @@ async fn agent_invocation_queues_and_processes_runs_by_session(pool: PgPool) {
         .await
         .unwrap();
     let failed = operations::get_run(&pool, failed.id).await.unwrap();
-    assert_eq!(failed.status, RunStatus::Failed.as_str());
+    assert_eq!(failed.status, RunStatus::Failed);
     assert!(failed.error.unwrap().contains("OpenCode returned 400"));
-    let status: String =
-        sqlx::query_scalar("SELECT status FROM dawnplane_agent_sessions WHERE agent_id = $1")
-            .bind(agent.id)
-            .fetch_one(&pool)
+    let sql = format!("SELECT {STATUS} FROM {AGENT_SESSIONS} WHERE {AGENT_ID} = $1");
+    let status: SessionStatus = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(agent.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, SessionStatus::Failed);
+}
+
+#[sqlx::test]
+async fn agents_share_a_runtime_and_keep_their_own_agent_configuration(pool: PgPool) {
+    setup_queue(&pool).await;
+    let (base_url, stub) = spawn_stub().await;
+    let registry = AgentRuntimeRegistry::new();
+    let organization_id = create_organization(&pool).await;
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let first = create_opencode_agent(
+        &pool,
+        &registry,
+        organization_id,
+        runtime.id,
+        "builder",
+        Some(json!({ "agent": "build" })),
+    )
+    .await;
+    let second = create_opencode_agent(
+        &pool,
+        &registry,
+        organization_id,
+        runtime.id,
+        "planner",
+        Some(json!({ "agent": "plan" })),
+    )
+    .await;
+    let task_id = create_task(&pool, organization_id, "/workspace", None).await;
+    for (agent, expected_agent) in [(&first, "build"), (&second, "plan")] {
+        let run = operations::invoke_agent(
+            &pool,
+            &registry,
+            agent.id,
+            AgentInvocable {
+                prompt: "Work".into(),
+                task_id,
+            },
+        )
+        .await
+        .unwrap();
+        operations::process_agent_run(&pool, &registry, run.id)
             .await
             .unwrap();
-    assert_eq!(status, "failed");
+        assert_eq!(
+            operations::get_run(&pool, run.id).await.unwrap().status,
+            RunStatus::Succeeded
+        );
+        let create_body = stub.last_create_body.lock().unwrap().clone();
+        assert_eq!(create_body["agent"], expected_agent);
+    }
+    assert_eq!(stub.sessions.lock().unwrap().len(), 2);
+    let sql = format!("SELECT count(*) FROM {AGENT_RUNTIMES}");
+    let runtime_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(runtime_count, 1);
 }
 
 #[sqlx::test]
@@ -325,20 +454,10 @@ async fn agent_sessions_are_scoped_by_task(pool: PgPool) {
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let first_task = create_task(&pool, organization_id, "/workspace", None).await;
     let second_task = create_task(&pool, organization_id, "/workspace", Some("/override")).await;
     for task_id in [first_task, second_task] {
@@ -358,19 +477,20 @@ async fn agent_sessions_are_scoped_by_task(pool: PgPool) {
             .unwrap();
         assert_eq!(
             operations::get_run(&pool, run.id).await.unwrap().status,
-            RunStatus::Succeeded.as_str()
+            RunStatus::Succeeded
         );
     }
     assert_eq!(stub.sessions.lock().unwrap().len(), 2);
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 2);
-    let sessions: Vec<(Option<String>, Uuid, String)> = sqlx::query_as(
-        "SELECT runtime_session_id, task_id, location FROM dawnplane_agent_sessions \
-         WHERE agent_id = $1 ORDER BY created_at, id",
-    )
-    .bind(agent.id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "SELECT {RUNTIME_SESSION_ID}, {TASK_ID}, {LOCATION} FROM {AGENT_SESSIONS} \
+         WHERE {AGENT_ID} = $1 ORDER BY {CREATED_AT}, {ID}"
+    );
+    let sessions: Vec<(Option<String>, Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(agent.id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(sessions.len(), 2);
     let task_ids: Vec<Uuid> = sessions.iter().map(|(_, task_id, _)| *task_id).collect();
     assert!(task_ids.contains(&first_task));
@@ -387,34 +507,29 @@ async fn agent_sessions_are_scoped_by_task(pool: PgPool) {
 async fn invoke_rejects_unsupported_runtime_and_invalid_input(pool: PgPool) {
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let request = AgentCreatable {
+    let request = AgentRuntimeCreatable {
         organization_id,
         name: "bad".into(),
-        description: String::new(),
-        runtime: "missing".into(),
+        kind: "missing".into(),
         config: Some(json!({})),
-        enabled: true,
     };
     assert!(matches!(
-        operations::create_agent(&pool, &registry, request).await,
+        operations::create_agent_runtime(&pool, &registry, request).await,
         Err(OperationError::Runtime(AgentRuntimeError::Unsupported(_)))
     ));
     let (base_url, _) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
-    let agent = operations::create_agent(
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent = create_opencode_agent(
         &pool,
         &registry,
-        AgentCreatable {
-            organization_id,
-            name: "prompt-check".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
+        organization_id,
+        runtime.id,
+        "prompt-check",
+        None,
     )
-    .await
-    .unwrap();
+    .await;
     let task_id = create_task(&pool, organization_id, "/workspace", None).await;
     let error = operations::invoke_agent(
         &pool,
@@ -450,20 +565,10 @@ async fn failed_enqueue_rolls_back_the_queued_run(pool: PgPool) {
     let (base_url, _) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let task_id = create_task(&pool, organization_id, "/workspace", None).await;
     let error = operations::invoke_agent(
         &pool,
@@ -478,10 +583,13 @@ async fn failed_enqueue_rolls_back_the_queued_run(pool: PgPool) {
     .unwrap_err();
     assert!(matches!(error, OperationError::Scheduler(_)));
     for query in [
-        "SELECT count(*) FROM dawnplane_agent_runs",
-        "SELECT count(*) FROM dawnplane_agent_sessions",
+        format!("SELECT count(*) FROM {AGENT_RUNS}"),
+        format!("SELECT count(*) FROM {AGENT_SESSIONS}"),
     ] {
-        let count: i64 = sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(count, 0);
     }
 }
@@ -492,20 +600,10 @@ async fn invocation_recovers_an_accepted_prompt_and_preserves_archived_history(p
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let foreign = create_task(&pool, create_organization(&pool).await, "/foreign", None).await;
     let error = operations::invoke_agent(
         &pool,
@@ -533,7 +631,7 @@ async fn invocation_recovers_an_accepted_prompt_and_preserves_archived_history(p
     )
     .await
     .unwrap();
-    assert_eq!(run.status, RunStatus::Queued.as_str());
+    assert_eq!(run.status, RunStatus::Queued);
     assert!(
         operations::archive_organization(&pool, organization_id)
             .await
@@ -558,14 +656,14 @@ async fn invocation_recovers_an_accepted_prompt_and_preserves_archived_history(p
         .unwrap_err();
     assert!(matches!(error, ProcessAgentRunError::RetryAfter { .. }));
     let pending = operations::get_run(&pool, run.id).await.unwrap();
-    assert_eq!(pending.status, RunStatus::Running.as_str());
+    assert_eq!(pending.status, RunStatus::Running);
     assert_eq!(pending.attempts, 1);
     assert!(pending.error.is_some());
     operations::process_agent_run(&pool, &registry, run.id)
         .await
         .unwrap();
     let recovered = operations::get_run(&pool, run.id).await.unwrap();
-    assert_eq!(recovered.status, RunStatus::Succeeded.as_str());
+    assert_eq!(recovered.status, RunStatus::Succeeded);
     assert_eq!(recovered.attempts, 2);
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 1);
     operations::process_agent_run(&pool, &registry, run.id)
@@ -575,16 +673,16 @@ async fn invocation_recovers_an_accepted_prompt_and_preserves_archived_history(p
 
     for (query, id) in [
         (
-            "DELETE FROM dawnplane_organizations WHERE id = $1",
+            format!("DELETE FROM {ORGANIZATIONS} WHERE {ID} = $1"),
             organization_id,
         ),
-        ("DELETE FROM dawnplane_agents WHERE id = $1", agent.id),
+        (format!("DELETE FROM {AGENTS} WHERE {ID} = $1"), agent.id),
         (
-            "DELETE FROM dawnplane_agent_sessions WHERE id = $1",
+            format!("DELETE FROM {AGENT_SESSIONS} WHERE {ID} = $1"),
             run.session_id,
         ),
     ] {
-        let error = sqlx::query(query)
+        let error = sqlx::query(sqlx::AssertSqlSafe(query))
             .bind(id)
             .execute(&pool)
             .await
@@ -603,20 +701,10 @@ async fn exhausted_attempts_block_the_session_until_requeue(pool: PgPool) {
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let task_id = create_task(&pool, organization_id, "/workspace", None).await;
     let run = operations::invoke_agent(
         &pool,
@@ -642,7 +730,7 @@ async fn exhausted_attempts_block_the_session_until_requeue(pool: PgPool) {
         }
     }
     let pending = operations::get_run(&pool, run.id).await.unwrap();
-    assert_eq!(pending.status, RunStatus::ReconciliationPending.as_str());
+    assert_eq!(pending.status, RunStatus::ReconciliationPending);
     assert_eq!(pending.attempts, 5);
     let error = operations::invoke_agent(
         &pool,
@@ -657,7 +745,7 @@ async fn exhausted_attempts_block_the_session_until_requeue(pool: PgPool) {
     .unwrap_err();
     assert!(matches!(error, OperationError::Conflict(_)));
     let requeued = operations::requeue_agent_run(&pool, run.id).await.unwrap();
-    assert_eq!(requeued.status, RunStatus::Queued.as_str());
+    assert_eq!(requeued.status, RunStatus::Queued);
     let error = operations::requeue_agent_run(&pool, run.id)
         .await
         .unwrap_err();
@@ -666,7 +754,7 @@ async fn exhausted_attempts_block_the_session_until_requeue(pool: PgPool) {
         .await
         .unwrap();
     let completed = operations::get_run(&pool, run.id).await.unwrap();
-    assert_eq!(completed.status, RunStatus::Succeeded.as_str());
+    assert_eq!(completed.status, RunStatus::Succeeded);
     assert_eq!(completed.attempts, 1);
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 1);
 }
@@ -677,20 +765,10 @@ async fn concurrent_first_invocations_share_the_session_and_report_conflict(pool
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let task_id = create_task(&pool, organization_id, "/workspace", None).await;
     let invoke = || {
         operations::invoke_agent(
@@ -722,20 +800,10 @@ async fn apalis_worker_processes_a_persisted_run(pool: PgPool) {
     let (base_url, stub) = spawn_stub().await;
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
-    let agent = operations::create_agent(
-        &pool,
-        &registry,
-        AgentCreatable {
-            organization_id,
-            name: "coder".into(),
-            description: String::new(),
-            runtime: "opencode".into(),
-            config: Some(json!({ "base_url": base_url.as_str() })),
-            enabled: true,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        create_opencode_runtime(&pool, &registry, organization_id, base_url.as_str()).await;
+    let agent =
+        create_opencode_agent(&pool, &registry, organization_id, runtime.id, "coder", None).await;
     let task_id = create_task(&pool, organization_id, "/workspace", None).await;
     let run = operations::invoke_agent(
         &pool,
@@ -750,12 +818,19 @@ async fn apalis_worker_processes_a_persisted_run(pool: PgPool) {
     .unwrap();
     stub.lose_next_ack.store(true, Ordering::SeqCst);
     let worker = dawnplane::infrastructure::apalis::spawn_agent_worker(
-        dawnplane::application::ApplicationState::new(pool.clone()),
+        dawnplane::application::ApplicationState::new(
+            pool.clone(),
+            dawnplane::application::AuthenticationService::new(
+                "dawnplane-test-jwt-secret-at-least-32-bytes",
+            )
+            .unwrap(),
+            std::sync::Arc::new(common::MemoryCache::default()),
+        ),
     );
     let completed = tokio::time::timeout(std::time::Duration::from_secs(12), async {
         loop {
             let current = operations::get_run(&pool, run.id).await.unwrap();
-            if current.status == RunStatus::Succeeded.as_str() {
+            if current.status == RunStatus::Succeeded {
                 break current;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -765,7 +840,8 @@ async fn apalis_worker_processes_a_persisted_run(pool: PgPool) {
     worker.stop().await;
     assert_eq!(completed.unwrap().attempts, 2);
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 1);
-    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM apalis.jobs WHERE job_type = $1")
+    let sql = format!("SELECT count(*) FROM {APALIS_JOBS} WHERE {JOB_TYPE} = $1");
+    let jobs: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(dawnplane::infrastructure::apalis::AGENT_RUN_QUEUE)
         .fetch_one(&pool)
         .await

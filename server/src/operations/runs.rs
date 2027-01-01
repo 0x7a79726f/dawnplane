@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::agent_runtimes::{AgentRuntimeError, AgentRuntimeRegistry};
 use crate::infrastructure::apalis;
-use crate::infrastructure::postgres::{agent_runs, agent_sessions, agents, tasks};
+use crate::infrastructure::postgres::{agent_runs, agent_runtimes, agent_sessions, agents, tasks};
 use crate::models::{
     AgentInvocable, AgentRun, RunStatus, SessionStatus, ValidationError, validate_prompt,
 };
@@ -39,7 +39,7 @@ impl From<AgentRuntimeError> for ProcessAgentRunError {
 
 pub async fn invoke_agent(
     pool: &PgPool,
-    agent_runtimes: &AgentRuntimeRegistry,
+    runtime_registry: &AgentRuntimeRegistry,
     agent_id: Uuid,
     request: AgentInvocable,
 ) -> Result<AgentRun, OperationError> {
@@ -53,9 +53,11 @@ pub async fn invoke_agent(
             reason: "agent is disabled or archived".into(),
         }));
     }
-    agent_runtimes
-        .get(&agent.runtime)?
-        .validate_config(&agent.config)?;
+    let runtime = agent_runtimes::get_by_id(pool, agent.agent_runtime_id)
+        .await?
+        .ok_or(OperationError::NotFound("agent runtime"))?;
+    runtime_registry.validate_runtime_config(&runtime.kind, &runtime.config)?;
+    runtime_registry.validate_agent_config(&runtime.kind, &agent.config)?;
     let mut tx = pool.begin().await?;
     let location = tasks::resolve_location(&mut *tx, request.task_id, agent.organization_id)
         .await?
@@ -80,7 +82,7 @@ pub async fn invoke_agent(
     .await
     .map_err(|error| {
         if error.as_database_error().and_then(|db| db.constraint())
-            == Some("dawnplane_agent_runs_one_active_per_session_idx")
+            == Some("dawnplane_agent_runs_one_active_per_session_id_idx")
         {
             OperationError::Conflict("agent already has an active run".into())
         } else {
@@ -99,7 +101,7 @@ pub async fn requeue_agent_run(pool: &PgPool, id: Uuid) -> Result<AgentRun, Oper
     let run = agent_runs::get_by_id(&mut *tx, id)
         .await?
         .ok_or(OperationError::NotFound("run"))?;
-    if run.status != RunStatus::ReconciliationPending.as_str() {
+    if run.status != RunStatus::ReconciliationPending {
         return Err(OperationError::Conflict(
             "run is not awaiting reconciliation".into(),
         ));
@@ -116,7 +118,7 @@ pub async fn requeue_agent_run(pool: &PgPool, id: Uuid) -> Result<AgentRun, Oper
 
 pub async fn process_agent_run(
     pool: &PgPool,
-    agent_runtimes: &AgentRuntimeRegistry,
+    runtime_registry: &AgentRuntimeRegistry,
     id: Uuid,
 ) -> Result<(), ProcessAgentRunError> {
     let claim_id = Uuid::new_v4();
@@ -127,7 +129,7 @@ pub async fn process_agent_run(
             return Ok(());
         };
         tx.rollback().await?;
-        if current.status == RunStatus::Running.as_str() {
+        if current.status == RunStatus::Running {
             return Err(ProcessAgentRunError::RetryAfter {
                 message: "run is already claimed".into(),
                 delay: Duration::from_secs(1),
@@ -140,7 +142,10 @@ pub async fn process_agent_run(
     let agent = agents::get_by_id(pool, run.agent_id)
         .await?
         .ok_or(OperationError::NotFound("agent"))?;
-    let runtime = agent_runtimes.get(&agent.runtime)?;
+    let runtime = agent_runtimes::get_by_id(pool, agent.agent_runtime_id)
+        .await?
+        .ok_or(OperationError::NotFound("agent runtime"))?;
+    let adapter = runtime_registry.get(&runtime.kind)?;
     let session = agent_sessions::get_by_id(pool, run.session_id).await?;
     let prompt = run.input["prompt"]
         .as_str()
@@ -149,8 +154,8 @@ pub async fn process_agent_run(
         let runtime_session_id = match session.runtime_session_id {
             Some(id) => id,
             None => {
-                let id = runtime
-                    .ensure_session(&agent, session.id, &session.location)
+                let id = adapter
+                    .ensure_session(&runtime, &agent, session.id, &session.location)
                     .await?;
                 agent_sessions::set_runtime_session_id(pool, session.id, &id)
                     .await
@@ -158,8 +163,8 @@ pub async fn process_agent_run(
                 id
             }
         };
-        runtime
-            .invoke(&agent, &runtime_session_id, run.id, prompt)
+        adapter
+            .invoke(&runtime, &agent, &runtime_session_id, run.id, prompt)
             .await
     })
     .await

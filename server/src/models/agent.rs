@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::{RunStatus, SessionStatus};
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Agent {
     pub id: Uuid,
@@ -10,7 +12,7 @@ pub struct Agent {
     pub actor_id: Uuid,
     pub name: String,
     pub description: String,
-    pub runtime: String,
+    pub agent_runtime_id: Uuid,
     pub config: Value,
     pub enabled: bool,
     pub is_archived: bool,
@@ -24,7 +26,7 @@ pub struct AgentCreatable {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    pub runtime: String,
+    pub agent_runtime_id: Uuid,
     #[serde(default)]
     pub config: Option<Value>,
     #[serde(default = "default_enabled")]
@@ -41,7 +43,7 @@ pub struct AgentSession {
     pub task_id: Uuid,
     pub agent_id: Uuid,
     pub runtime_session_id: Option<String>,
-    pub status: String,
+    pub status: SessionStatus,
     pub location: String,
     pub metadata: Value,
     pub created_at: DateTime<Utc>,
@@ -55,7 +57,7 @@ pub struct AgentRun {
     pub organization_id: Uuid,
     pub agent_id: Uuid,
     pub session_id: Uuid,
-    pub status: String,
+    pub status: RunStatus,
     pub input: Value,
     pub output: Option<Value>,
     pub error: Option<String>,

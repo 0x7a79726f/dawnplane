@@ -2,13 +2,12 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::infrastructure::postgres::{actors, organization_users, organizations, users};
-use crate::models::{ActorKind, User, UserCreatable, validate_organization_role, validate_user};
+use crate::models::{ActorKind, User, UserCreatable, validate_user};
 
 use super::error::{OperationError, is_unique_violation};
 
 pub async fn create_user(pool: &PgPool, request: UserCreatable) -> Result<User, OperationError> {
     validate_user(&request.name, &request.email)?;
-    validate_organization_role(&request.role)?;
     if organizations::get_by_id(pool, request.organization_id)
         .await?
         .is_none()
@@ -28,7 +27,7 @@ pub async fn create_user(pool: &PgPool, request: UserCreatable) -> Result<User, 
                 OperationError::Database(err)
             }
         })?;
-    organization_users::create(&mut *tx, request.organization_id, user_id, &request.role).await?;
+    organization_users::create(&mut *tx, request.organization_id, user_id, request.role).await?;
     tx.commit().await?;
     Ok(user)
 }

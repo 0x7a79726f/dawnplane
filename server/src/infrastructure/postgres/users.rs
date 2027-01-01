@@ -1,6 +1,10 @@
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
+use super::schema::{
+    columns::{ACTOR_ID, CREATED_AT, EMAIL, ID, NAME, ORGANIZATION_ID, USER_ID},
+    tables::{ORGANIZATION_USERS, USERS},
+};
 use crate::models::User;
 
 pub async fn create<'e, E>(
@@ -13,24 +17,37 @@ pub async fn create<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, User>(
-        "INSERT INTO dawnplane_users (id, actor_id, email, name) \
-         VALUES ($1, $2, $3, $4) RETURNING *",
-    )
-    .bind(id)
-    .bind(actor_id)
-    .bind(email)
-    .bind(name)
-    .fetch_one(executor)
-    .await
+    let sql = format!(
+        "INSERT INTO {USERS} ({ID}, {ACTOR_ID}, {EMAIL}, {NAME}) \
+         VALUES ($1, $2, $3, $4) RETURNING *"
+    );
+    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(actor_id)
+        .bind(email)
+        .bind(name)
+        .fetch_one(executor)
+        .await
 }
 
 pub async fn get_by_id<'e, E>(executor: E, id: Uuid) -> Result<Option<User>, sqlx::Error>
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, User>("SELECT * FROM dawnplane_users WHERE id = $1")
+    let sql = format!("SELECT * FROM {USERS} WHERE {ID} = $1");
+    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(sql))
         .bind(id)
+        .fetch_optional(executor)
+        .await
+}
+
+pub async fn get_by_email<'e, E>(executor: E, email: &str) -> Result<Option<User>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!("SELECT * FROM {USERS} WHERE {EMAIL} = $1");
+    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(sql))
+        .bind(email)
         .fetch_optional(executor)
         .await
 }
@@ -42,13 +59,14 @@ pub async fn list_by_organization<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, User>(
-        "SELECT users.* FROM dawnplane_users AS users \
-         JOIN dawnplane_organization_users AS memberships ON memberships.user_id = users.id \
-         WHERE memberships.organization_id = $1 \
-         ORDER BY users.created_at, users.id",
-    )
-    .bind(organization_id)
-    .fetch_all(executor)
-    .await
+    let sql = format!(
+        "SELECT u.* FROM {USERS} AS u \
+         JOIN {ORGANIZATION_USERS} AS ou ON ou.{USER_ID} = u.{ID} \
+         WHERE ou.{ORGANIZATION_ID} = $1 \
+         ORDER BY u.{CREATED_AT}, u.{ID}"
+    );
+    sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
+        .fetch_all(executor)
+        .await
 }

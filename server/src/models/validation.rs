@@ -22,22 +22,50 @@ pub fn validate_prompt(prompt: &str) -> Result<(), ValidationError> {
     require_non_empty("prompt", prompt)
 }
 
-pub fn validate_agent(name: &str, runtime: &str) -> Result<(), ValidationError> {
-    require_non_empty("agent name", name)?;
-    require_non_empty("agent runtime", runtime)
+pub fn validate_agent(name: &str) -> Result<(), ValidationError> {
+    require_non_empty("agent name", name)
+}
+
+pub fn validate_agent_runtime(name: &str) -> Result<(), ValidationError> {
+    require_non_empty("agent runtime name", name)
 }
 
 pub fn validate_organization(name: &str) -> Result<(), ValidationError> {
     require_non_empty("organization name", name)
 }
 
-pub fn validate_organization_role(role: &str) -> Result<(), ValidationError> {
-    require_non_empty("organization role", role)
-}
-
 pub fn validate_user(name: &str, email: &str) -> Result<(), ValidationError> {
     require_non_empty("user name", name)?;
     require_non_empty("user email", email)
+}
+
+pub fn validate_email(email: &str) -> Result<(), ValidationError> {
+    require_non_empty("user email", email)?;
+    let mut parts = email.split('@');
+    let valid = matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(local), Some(domain), None)
+            if !local.is_empty() && !domain.is_empty() && !email.chars().any(char::is_whitespace)
+    ) && email.len() <= 254;
+    if !valid {
+        return Err(ValidationError::Invalid {
+            field: "user email",
+            reason: "must be a valid email address".into(),
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_password(password: &str) -> Result<(), ValidationError> {
+    require_non_empty("password", password)?;
+    let length = password.chars().count();
+    if !(8..=128).contains(&length) {
+        return Err(ValidationError::Invalid {
+            field: "password",
+            reason: "must be between 8 and 128 characters".into(),
+        });
+    }
+    Ok(())
 }
 
 pub fn validate_task(title: &str) -> Result<(), ValidationError> {

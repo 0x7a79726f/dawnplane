@@ -6,4 +6,4 @@ mod runtime;
 pub use error::AgentRuntimeError;
 pub use opencode::OpenCodeAgentRuntime;
 pub use registry::AgentRuntimeRegistry;
-pub use runtime::AgentRuntime;
+pub use runtime::AgentRuntimeAdapter;

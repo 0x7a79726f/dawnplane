@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::OrganizationRole;
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct User {
     pub id: Uuid,
@@ -15,7 +17,7 @@ pub struct User {
 #[derive(Debug, Deserialize)]
 pub struct UserCreatable {
     pub organization_id: Uuid,
-    pub role: String,
+    pub role: OrganizationRole,
     pub email: String,
     pub name: String,
 }

@@ -4,8 +4,10 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use crate::agent_runtimes::{AgentRuntime, AgentRuntimeError};
-use crate::models::{Agent, OpenCodeConfiguration};
+use crate::agent_runtimes::{AgentRuntimeAdapter, AgentRuntimeError};
+use crate::models::{
+    Agent, AgentRuntime, OpenCodeAgentConfiguration, OpenCodeRuntimeConfiguration,
+};
 
 pub struct OpenCodeAgentRuntime {
     client: reqwest::Client,
@@ -18,13 +20,23 @@ impl OpenCodeAgentRuntime {
         }
     }
 
-    fn base_url(config: &OpenCodeConfiguration) -> Result<Url, AgentRuntimeError> {
+    fn base_url(config: &OpenCodeRuntimeConfiguration) -> Result<Url, AgentRuntimeError> {
         Url::parse(&config.base_url).map_err(|err| {
             AgentRuntimeError::Validation(crate::models::ValidationError::Invalid {
                 field: "opencode base_url",
                 reason: err.to_string(),
             })
         })
+    }
+
+    fn configuration(
+        runtime: &AgentRuntime,
+        agent: &Agent,
+    ) -> Result<(Url, OpenCodeAgentConfiguration), AgentRuntimeError> {
+        let runtime_config = OpenCodeRuntimeConfiguration::parse(&runtime.config)?;
+        let base_url = Self::base_url(&runtime_config)?;
+        let agent_config = OpenCodeAgentConfiguration::parse(&agent.config)?;
+        Ok((base_url, agent_config))
     }
 
     fn endpoint(base: &Url, path: &str) -> Result<Url, AgentRuntimeError> {
@@ -54,24 +66,29 @@ impl Default for OpenCodeAgentRuntime {
 }
 
 #[async_trait]
-impl AgentRuntime for OpenCodeAgentRuntime {
+impl AgentRuntimeAdapter for OpenCodeAgentRuntime {
     fn name(&self) -> &'static str {
         "opencode"
     }
 
-    fn validate_config(&self, config: &Value) -> Result<(), AgentRuntimeError> {
-        OpenCodeConfiguration::parse(config)?;
+    fn validate_runtime_config(&self, config: &Value) -> Result<(), AgentRuntimeError> {
+        OpenCodeRuntimeConfiguration::parse(config)?;
+        Ok(())
+    }
+
+    fn validate_agent_config(&self, config: &Value) -> Result<(), AgentRuntimeError> {
+        OpenCodeAgentConfiguration::parse(config)?;
         Ok(())
     }
 
     async fn ensure_session(
         &self,
+        runtime: &AgentRuntime,
         agent: &Agent,
         session_id: Uuid,
         location: &str,
     ) -> Result<String, AgentRuntimeError> {
-        let config = OpenCodeConfiguration::parse(&agent.config)?;
-        let base_url = Self::base_url(&config)?;
+        let (base_url, config) = Self::configuration(runtime, agent)?;
         let id = format!("ses_{}", session_id.simple());
         let mut body = json!({
             "id": id,
@@ -104,13 +121,13 @@ impl AgentRuntime for OpenCodeAgentRuntime {
 
     async fn invoke(
         &self,
+        runtime: &AgentRuntime,
         agent: &Agent,
         runtime_session_id: &str,
         run_id: Uuid,
         prompt: &str,
     ) -> Result<Value, AgentRuntimeError> {
-        let config = OpenCodeConfiguration::parse(&agent.config)?;
-        let base_url = Self::base_url(&config)?;
+        let (base_url, _) = Self::configuration(runtime, agent)?;
         let prompt_id = format!("msg_{}", run_id.simple());
         let prompt_url = Self::endpoint(
             &base_url,
@@ -156,11 +173,11 @@ impl AgentRuntime for OpenCodeAgentRuntime {
 
     async fn interrupt(
         &self,
+        runtime: &AgentRuntime,
         agent: &Agent,
         runtime_session_id: &str,
     ) -> Result<bool, AgentRuntimeError> {
-        let config = OpenCodeConfiguration::parse(&agent.config)?;
-        let base_url = Self::base_url(&config)?;
+        let (base_url, _) = Self::configuration(runtime, agent)?;
         let url = Self::endpoint(
             &base_url,
             &format!("/api/session/{runtime_session_id}/interrupt"),

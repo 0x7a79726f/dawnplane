@@ -8,10 +8,11 @@ official docs and crate source, not assumed.
 Validated 2026-12-31 against the OpenCode V2 API reference and OpenAPI 3.1
 document.
 
-- **Transport**: OpenCode exposes an HTTP API. Each agent's config specifies
-  the OpenCode server `base_url` directly. `UPSTREAM_BASE_URLS` is for
-  Dawnplane's own public-facing base URLs, not an allow-list for runtime
-  endpoints.
+- **Transport**: OpenCode exposes an HTTP API. Each organization-owned agent
+  runtime's config specifies the OpenCode server `base_url`; agents reference
+  that runtime and keep their own OpenCode `agent` name in config.
+  `UPSTREAM_BASE_URLS` is for Dawnplane's own public-facing base URLs, not an
+  allow-list for runtime endpoints.
 - **Sessions**: `POST /api/session` accepts `location.directory` from the run's
   per-invocation location (project/task workspace) and returns `data.id`.
     OpenCode owns session persistence; Dawnplane stores the returned ID in

@@ -2,6 +2,13 @@ use serde_json::Value;
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
+use super::schema::{
+    columns::{
+        AGENT_ID, ATTEMPTS, CLAIM_ID, ERROR, FINISHED_AT, ID, INPUT, LEASE_EXPIRES_AT,
+        ORGANIZATION_ID, OUTPUT, SESSION_ID, STARTED_AT, STATUS,
+    },
+    tables::AGENT_RUNS,
+};
 use crate::models::{AgentRun, RunStatus};
 
 pub async fn create_queued<'e, E>(
@@ -15,25 +22,28 @@ pub async fn create_queued<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, AgentRun>(
-        "INSERT INTO dawnplane_agent_runs (id, organization_id, agent_id, session_id, status, input) \
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *",
-    )
-    .bind(id)
-    .bind(organization_id)
-    .bind(agent_id)
-    .bind(session_id)
-    .bind(RunStatus::Queued.as_str())
-    .bind(input)
-    .fetch_one(executor)
-    .await
+    let sql = format!(
+        "INSERT INTO {AGENT_RUNS} \
+         ({ID}, {ORGANIZATION_ID}, {AGENT_ID}, {SESSION_ID}, {STATUS}, {INPUT}) \
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *"
+    );
+    sqlx::query_as::<_, AgentRun>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(organization_id)
+        .bind(agent_id)
+        .bind(session_id)
+        .bind(RunStatus::Queued)
+        .bind(input)
+        .fetch_one(executor)
+        .await
 }
 
 pub async fn get_by_id<'e, E>(executor: E, id: Uuid) -> Result<Option<AgentRun>, sqlx::Error>
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, AgentRun>("SELECT * FROM dawnplane_agent_runs WHERE id = $1")
+    let sql = format!("SELECT * FROM {AGENT_RUNS} WHERE {ID} = $1");
+    sqlx::query_as::<_, AgentRun>(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .fetch_optional(executor)
         .await
@@ -48,20 +58,22 @@ pub async fn claim<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, AgentRun>(
-        "UPDATE dawnplane_agent_runs \
-         SET status = $2, started_at = COALESCE(started_at, now()), attempts = attempts + 1, \
-             claim_id = $3, lease_expires_at = now() + make_interval(secs => $4) \
-         WHERE id = $1 AND (status = 'queued' OR \
-             (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= now()))) \
-         RETURNING *",
-    )
-    .bind(id)
-    .bind(RunStatus::Running.as_str())
-    .bind(claim_id)
-    .bind(lease_seconds)
-    .fetch_optional(executor)
-    .await
+    let sql = format!(
+        "UPDATE {AGENT_RUNS} \
+         SET {STATUS} = $2, {STARTED_AT} = COALESCE({STARTED_AT}, now()), {ATTEMPTS} = {ATTEMPTS} + 1, \
+             {CLAIM_ID} = $3, {LEASE_EXPIRES_AT} = now() + make_interval(secs => $4) \
+         WHERE {ID} = $1 AND ({STATUS} = $5 OR \
+             ({STATUS} = $2 AND ({LEASE_EXPIRES_AT} IS NULL OR {LEASE_EXPIRES_AT} <= now()))) \
+         RETURNING *"
+    );
+    sqlx::query_as::<_, AgentRun>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(RunStatus::Running)
+        .bind(claim_id)
+        .bind(lease_seconds)
+        .bind(RunStatus::Queued)
+        .fetch_optional(executor)
+        .await
 }
 
 pub async fn complete<'e, E>(
@@ -75,19 +87,20 @@ pub async fn complete<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, AgentRun>(
-        "UPDATE dawnplane_agent_runs \
-         SET status = $3, output = $4, error = $5, finished_at = now(), \
-             claim_id = NULL, lease_expires_at = NULL \
-         WHERE id = $1 AND claim_id = $2 RETURNING *",
-    )
-    .bind(id)
-    .bind(claim_id)
-    .bind(status.as_str())
-    .bind(output)
-    .bind(error)
-    .fetch_optional(executor)
-    .await
+    let sql = format!(
+        "UPDATE {AGENT_RUNS} \
+         SET {STATUS} = $3, {OUTPUT} = $4, {ERROR} = $5, {FINISHED_AT} = now(), \
+             {CLAIM_ID} = NULL, {LEASE_EXPIRES_AT} = NULL \
+         WHERE {ID} = $1 AND {CLAIM_ID} = $2 RETURNING *"
+    );
+    sqlx::query_as::<_, AgentRun>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(claim_id)
+        .bind(status)
+        .bind(output)
+        .bind(error)
+        .fetch_optional(executor)
+        .await
 }
 
 pub async fn release_claim<'e, E>(
@@ -100,32 +113,34 @@ pub async fn release_claim<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, AgentRun>(
-        "UPDATE dawnplane_agent_runs \
-         SET status = $3, error = $4, claim_id = NULL, lease_expires_at = NULL \
-         WHERE id = $1 AND claim_id = $2 RETURNING *",
-    )
-    .bind(id)
-    .bind(claim_id)
-    .bind(status.as_str())
-    .bind(error)
-    .fetch_optional(executor)
-    .await
+    let sql = format!(
+        "UPDATE {AGENT_RUNS} \
+         SET {STATUS} = $3, {ERROR} = $4, {CLAIM_ID} = NULL, {LEASE_EXPIRES_AT} = NULL \
+         WHERE {ID} = $1 AND {CLAIM_ID} = $2 RETURNING *"
+    );
+    sqlx::query_as::<_, AgentRun>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(claim_id)
+        .bind(status)
+        .bind(error)
+        .fetch_optional(executor)
+        .await
 }
 
 pub async fn prepare_requeue<'e, E>(executor: E, id: Uuid) -> Result<Option<AgentRun>, sqlx::Error>
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_as::<_, AgentRun>(
-        "UPDATE dawnplane_agent_runs \
-         SET status = $2, error = NULL, attempts = 0, started_at = NULL, finished_at = NULL, \
-             claim_id = NULL, lease_expires_at = NULL \
-         WHERE id = $1 AND status = $3 RETURNING *",
-    )
-    .bind(id)
-    .bind(RunStatus::Queued.as_str())
-    .bind(RunStatus::ReconciliationPending.as_str())
-    .fetch_optional(executor)
-    .await
+    let sql = format!(
+        "UPDATE {AGENT_RUNS} \
+         SET {STATUS} = $2, {ERROR} = NULL, {ATTEMPTS} = 0, {STARTED_AT} = NULL, {FINISHED_AT} = NULL, \
+             {CLAIM_ID} = NULL, {LEASE_EXPIRES_AT} = NULL \
+         WHERE {ID} = $1 AND {STATUS} = $3 RETURNING *"
+    );
+    sqlx::query_as::<_, AgentRun>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(RunStatus::Queued)
+        .bind(RunStatus::ReconciliationPending)
+        .fetch_optional(executor)
+        .await
 }

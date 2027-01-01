@@ -21,5 +21,10 @@ pub(super) async fn readyz(
     sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
         .await?;
+    state
+        .cache
+        .ping()
+        .await
+        .map_err(|error| ApiError::ServiceUnavailable(error.to_string()))?;
     Ok(Json(HealthResponse { status: "ok" }))
 }

@@ -6,17 +6,15 @@ use crate::models::validation::{ValidationError, require_non_empty};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OpenCodeConfiguration {
+pub struct OpenCodeRuntimeConfiguration {
     pub base_url: String,
-    #[serde(default)]
-    pub agent: Option<String>,
 }
 
-impl OpenCodeConfiguration {
+impl OpenCodeRuntimeConfiguration {
     pub fn parse(value: &Value) -> Result<Self, ValidationError> {
         let config: Self =
             serde_json::from_value(value.clone()).map_err(|err| ValidationError::Invalid {
-                field: "opencode config",
+                field: "opencode runtime config",
                 reason: err.to_string(),
             })?;
         require_non_empty("opencode base_url", &config.base_url)?;
@@ -30,6 +28,24 @@ impl OpenCodeConfiguration {
                 reason: "must use http or https".into(),
             });
         }
+        Ok(config)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenCodeAgentConfiguration {
+    #[serde(default)]
+    pub agent: Option<String>,
+}
+
+impl OpenCodeAgentConfiguration {
+    pub fn parse(value: &Value) -> Result<Self, ValidationError> {
+        let config: Self =
+            serde_json::from_value(value.clone()).map_err(|err| ValidationError::Invalid {
+                field: "opencode agent config",
+                reason: err.to_string(),
+            })?;
         if let Some(agent) = &config.agent {
             require_non_empty("opencode agent", agent)?;
         }

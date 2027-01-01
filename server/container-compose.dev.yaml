@@ -10,6 +10,12 @@ services:
             - "5432:5432"
         volumes:
             - postgres_data:/var/lib/postgresql/18/docker
+    memcached:
+        image: docker.io/library/memcached:1.6-alpine
+        container_name: dawnplane_memcached
+        command: ["-m", "64"]
+        ports:
+            - "11211:11211"
 
 volumes:
     postgres_data:

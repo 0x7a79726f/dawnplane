@@ -1,9 +1,18 @@
 [tools]
 rust = "stable"
 
+[tasks.dev]
+run = "cargo run"
+
+[tasks.format]
+run = "cargo fmt"
+
+[tasks.check]
+run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings"
+
 [tasks."dev:environment"]
 dir = "{{config_root}}/.."
 run = "podman compose -f container-compose.dev.yaml up"
 
 [tasks."dev:environment:rm"]
-run = "podman rm -f dawnplane_postgres; podman volume rm dawnplane_postgres_data"
+run = "podman rm -f dawnplane_postgres; podman rm -f dawnplane_memcached; podman volume rm dawnplane_postgres_data"

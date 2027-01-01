@@ -5,9 +5,10 @@ use axum::{Json, Router};
 use uuid::Uuid;
 
 use crate::application::ApplicationState;
-use crate::models::{Organization, OrganizationCreatable, User};
+use crate::models::{Organization, OrganizationCreatable, Permission, User};
 use crate::operations;
 
+use super::authentication::AuthenticatedUser;
 use super::error::ApiError;
 
 pub fn router() -> Router<ApplicationState> {
@@ -29,16 +30,26 @@ pub fn router() -> Router<ApplicationState> {
 
 async fn create_organization(
     State(state): State<ApplicationState>,
+    AuthenticatedUser(user): AuthenticatedUser,
     Json(request): Json<OrganizationCreatable>,
 ) -> Result<(StatusCode, Json<Organization>), ApiError> {
-    let organization = operations::create_organization(&state.pool, request).await?;
+    let organization = operations::create_organization(&state.pool, user.id, request).await?;
+    state
+        .authorization
+        .invalidate_role(organization.id, user.id)
+        .await?;
     Ok((StatusCode::CREATED, Json(organization)))
 }
 
 async fn get_organization(
     State(state): State<ApplicationState>,
+    AuthenticatedUser(user): AuthenticatedUser,
     Path(organization_id): Path<Uuid>,
 ) -> Result<Json<Organization>, ApiError> {
+    state
+        .authorization
+        .require(user.id, organization_id, Permission::OrganizationRead)
+        .await?;
     Ok(Json(
         operations::get_organization(&state.pool, organization_id).await?,
     ))
@@ -46,8 +57,13 @@ async fn get_organization(
 
 async fn list_users(
     State(state): State<ApplicationState>,
+    AuthenticatedUser(user): AuthenticatedUser,
     Path(organization_id): Path<Uuid>,
 ) -> Result<Json<Vec<User>>, ApiError> {
+    state
+        .authorization
+        .require(user.id, organization_id, Permission::OrganizationRead)
+        .await?;
     Ok(Json(
         operations::list_users(&state.pool, organization_id).await?,
     ))
@@ -55,8 +71,13 @@ async fn list_users(
 
 async fn archive_organization(
     State(state): State<ApplicationState>,
+    AuthenticatedUser(user): AuthenticatedUser,
     Path(organization_id): Path<Uuid>,
 ) -> Result<Json<Organization>, ApiError> {
+    state
+        .authorization
+        .require(user.id, organization_id, Permission::OrganizationManage)
+        .await?;
     Ok(Json(
         operations::archive_organization(&state.pool, organization_id).await?,
     ))

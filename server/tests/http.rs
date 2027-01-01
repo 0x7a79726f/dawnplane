@@ -1,8 +1,12 @@
+mod common;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use dawnplane::application::ApplicationState;
+use common::MemoryCache;
+use dawnplane::application::{ApplicationState, AuthenticationService};
 use dawnplane::routes;
 use http_body_util::BodyExt;
 use sqlx::PgPool;
@@ -10,7 +14,11 @@ use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
 fn state(pool: PgPool) -> ApplicationState {
-    ApplicationState::new(pool)
+    ApplicationState::new(
+        pool,
+        AuthenticationService::new("dawnplane-test-jwt-secret-at-least-32-bytes").unwrap(),
+        Arc::new(MemoryCache::default()),
+    )
 }
 
 fn lazy_pool() -> PgPool {

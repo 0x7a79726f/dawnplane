@@ -1,17 +1,28 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::infrastructure::postgres::organizations;
-use crate::models::{Organization, OrganizationCreatable, validate_organization};
+use crate::infrastructure::postgres::{organization_users, organizations};
+use crate::models::{Organization, OrganizationCreatable, OrganizationRole, validate_organization};
 
 use super::error::OperationError;
 
 pub async fn create_organization(
     pool: &PgPool,
+    creator_id: Uuid,
     request: OrganizationCreatable,
 ) -> Result<Organization, OperationError> {
     validate_organization(&request.name)?;
-    Ok(organizations::create(pool, Uuid::new_v4(), &request.name).await?)
+    let mut tx = pool.begin().await?;
+    let organization = organizations::create(&mut *tx, Uuid::new_v4(), &request.name).await?;
+    organization_users::create(
+        &mut *tx,
+        organization.id,
+        creator_id,
+        OrganizationRole::Admin,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(organization)
 }
 
 pub async fn get_organization(pool: &PgPool, id: Uuid) -> Result<Organization, OperationError> {

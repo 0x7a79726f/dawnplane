@@ -1,6 +1,13 @@
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
+use super::schema::{
+    columns::{
+        DEPENDS_ON_TASK_ID, ID, IS_ARCHIVED, LOCATION, ORGANIZATION_ID, PROJECT_ID, TASK_ID,
+    },
+    tables::{ORGANIZATIONS, PROJECTS, TASK_DEPENDENCIES, TASKS},
+};
+
 pub async fn resolve_location<'e, E>(
     executor: E,
     task_id: Uuid,
@@ -9,19 +16,20 @@ pub async fn resolve_location<'e, E>(
 where
     E: PgExecutor<'e>,
 {
-    sqlx::query_scalar(
-        "SELECT COALESCE(task.location, project.location) \
-         FROM dawnplane_tasks AS task \
-         JOIN dawnplane_projects AS project ON project.id = task.project_id \
-         JOIN dawnplane_organizations AS organization ON organization.id = task.organization_id \
-         WHERE task.id = $1 AND task.organization_id = $2 \
-           AND NOT task.is_archived AND NOT project.is_archived AND NOT organization.is_archived \
-         FOR SHARE OF organization",
-    )
-    .bind(task_id)
-    .bind(organization_id)
-    .fetch_optional(executor)
-    .await
+    let sql = format!(
+        "SELECT COALESCE(t.{LOCATION}, p.{LOCATION}) \
+         FROM {TASKS} AS t \
+         JOIN {PROJECTS} AS p ON p.{ID} = t.{PROJECT_ID} \
+         JOIN {ORGANIZATIONS} AS o ON o.{ID} = t.{ORGANIZATION_ID} \
+         WHERE t.{ID} = $1 AND t.{ORGANIZATION_ID} = $2 \
+           AND NOT t.{IS_ARCHIVED} AND NOT p.{IS_ARCHIVED} AND NOT o.{IS_ARCHIVED} \
+         FOR SHARE OF o"
+    );
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(task_id)
+        .bind(organization_id)
+        .fetch_optional(executor)
+        .await
 }
 
 pub async fn add_dependency(
@@ -35,15 +43,16 @@ pub async fn add_dependency(
         sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
             .execute(&mut *tx)
             .await?;
-        let result = sqlx::query(
-            "INSERT INTO dawnplane_task_dependencies (organization_id, task_id, depends_on_task_id) \
-             VALUES ((SELECT organization_id FROM dawnplane_tasks WHERE id = $1), $1, $2) \
-             ON CONFLICT (task_id, depends_on_task_id) DO NOTHING",
-        )
-        .bind(task_id)
-        .bind(depends_on_task_id)
-        .execute(&mut *tx)
-        .await;
+        let sql = format!(
+            "INSERT INTO {TASK_DEPENDENCIES} ({ORGANIZATION_ID}, {TASK_ID}, {DEPENDS_ON_TASK_ID}) \
+             VALUES ((SELECT {ORGANIZATION_ID} FROM {TASKS} WHERE {ID} = $1), $1, $2) \
+             ON CONFLICT ({TASK_ID}, {DEPENDS_ON_TASK_ID}) DO NOTHING"
+        );
+        let result = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(task_id)
+            .bind(depends_on_task_id)
+            .execute(&mut *tx)
+            .await;
         let result = match result {
             Ok(_) => tx.commit().await,
             Err(error) => {

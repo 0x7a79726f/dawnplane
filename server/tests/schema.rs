@@ -1,4 +1,5 @@
-use dawnplane::models::{ActorKind, RunStatus, SessionStatus, TaskStatus};
+use dawnplane::infrastructure::postgres::schema::{columns::*, tables::*};
+use dawnplane::models::{ActorKind, OrganizationRole, RunStatus, SessionStatus, TaskStatus};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -9,9 +10,10 @@ fn is_unique_violation(err: &sqlx::Error) -> bool {
 
 async fn create_actor(pool: &PgPool, kind: ActorKind) -> Uuid {
     let actor_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO dawnplane_actors (id, kind) VALUES ($1, $2)")
+    let sql = format!("INSERT INTO {ACTORS} ({ID}, {KIND}) VALUES ($1, $2)");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(actor_id)
-        .bind(kind.as_str())
+        .bind(kind)
         .execute(pool)
         .await
         .unwrap();
@@ -20,7 +22,8 @@ async fn create_actor(pool: &PgPool, kind: ActorKind) -> Uuid {
 
 async fn create_organization(pool: &PgPool) -> Uuid {
     let organization_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO dawnplane_organizations (id, name) VALUES ($1, 'Org')")
+    let sql = format!("INSERT INTO {ORGANIZATIONS} ({ID}, {NAME}) VALUES ($1, 'Org')");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(organization_id)
         .execute(pool)
         .await
@@ -28,60 +31,91 @@ async fn create_organization(pool: &PgPool) -> Uuid {
     organization_id
 }
 
-async fn create_agent(pool: &PgPool, organization_id: Uuid) -> Uuid {
+async fn create_agent_runtime(pool: &PgPool, organization_id: Uuid) -> Uuid {
+    let runtime_id = Uuid::new_v4();
+    let sql = format!(
+        "INSERT INTO {AGENT_RUNTIMES} ({ID}, {ORGANIZATION_ID}, {NAME}, {KIND}, {CONFIG}) \
+         VALUES ($1, $2, $3, 'opencode', $4::jsonb)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(runtime_id)
+        .bind(organization_id)
+        .bind(format!("runtime-{runtime_id}"))
+        .bind(r#"{"base_url":"http://127.0.0.1:4096"}"#)
+        .execute(pool)
+        .await
+        .unwrap();
+    runtime_id
+}
+
+async fn create_agent_with_runtime(
+    pool: &PgPool,
+    organization_id: Uuid,
+    agent_runtime_id: Uuid,
+) -> Uuid {
     let actor_id = create_actor(pool, ActorKind::Agent).await;
     let agent_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_agents (id, organization_id, actor_id, name, runtime) \
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(agent_id)
-    .bind(organization_id)
-    .bind(actor_id)
-    .bind(format!("agent-{agent_id}"))
-    .bind("test-runtime")
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {AGENTS} ({ID}, {ORGANIZATION_ID}, {ACTOR_ID}, {NAME}, {AGENT_RUNTIME_ID}) \
+         VALUES ($1, $2, $3, $4, $5)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(agent_id)
+        .bind(organization_id)
+        .bind(actor_id)
+        .bind(format!("agent-{agent_id}"))
+        .bind(agent_runtime_id)
+        .execute(pool)
+        .await
+        .unwrap();
     agent_id
+}
+
+async fn create_agent(pool: &PgPool, organization_id: Uuid) -> Uuid {
+    let runtime_id = create_agent_runtime(pool, organization_id).await;
+    create_agent_with_runtime(pool, organization_id, runtime_id).await
 }
 
 async fn create_task(pool: &PgPool, organization_id: Uuid) -> Uuid {
     let creator_id = create_actor(pool, ActorKind::Human).await;
     let project_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_projects (id, organization_id, name, location) \
-         VALUES ($1, $2, 'Project', '/workspace')",
-    )
-    .bind(project_id)
-    .bind(organization_id)
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {PROJECTS} ({ID}, {ORGANIZATION_ID}, {NAME}, {LOCATION}) \
+         VALUES ($1, $2, 'Project', '/workspace')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(project_id)
+        .bind(organization_id)
+        .execute(pool)
+        .await
+        .unwrap();
     let conversation_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_conversations (id, organization_id, title) VALUES ($1, $2, 'Task')",
-    )
-    .bind(conversation_id)
-    .bind(organization_id)
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {CONVERSATIONS} ({ID}, {ORGANIZATION_ID}, {TITLE}) \
+         VALUES ($1, $2, 'Task')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(conversation_id)
+        .bind(organization_id)
+        .execute(pool)
+        .await
+        .unwrap();
     let task_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_tasks \
-         (id, project_id, conversation_id, title, status, created_by_actor_id, organization_id) \
-         VALUES ($1, $2, $3, 'Task', $4, $5, $6)",
-    )
-    .bind(task_id)
-    .bind(project_id)
-    .bind(conversation_id)
-    .bind(TaskStatus::Pending.as_str())
-    .bind(creator_id)
-    .bind(organization_id)
-    .execute(pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {TASKS} \
+         ({ID}, {PROJECT_ID}, {CONVERSATION_ID}, {TITLE}, {STATUS}, {CREATED_BY_ACTOR_ID}, {ORGANIZATION_ID}) \
+         VALUES ($1, $2, $3, 'Task', $4, $5, $6)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(task_id)
+        .bind(project_id)
+        .bind(conversation_id)
+        .bind(TaskStatus::Pending)
+        .bind(creator_id)
+        .bind(organization_id)
+        .execute(pool)
+        .await
+        .unwrap();
     task_id
 }
 
@@ -107,19 +141,22 @@ async fn core_tables_exist(pool: PgPool) {
     .await
     .unwrap();
     for expected in [
-        "dawnplane_actors",
-        "dawnplane_agent_runs",
-        "dawnplane_agent_sessions",
-        "dawnplane_agents",
-        "dawnplane_conversations",
-        "dawnplane_message_mentions",
-        "dawnplane_messages",
-        "dawnplane_organization_users",
-        "dawnplane_organizations",
-        "dawnplane_projects",
-        "dawnplane_task_dependencies",
-        "dawnplane_tasks",
-        "dawnplane_users",
+        ACTORS,
+        AGENT_RUNS,
+        AGENT_RUNTIMES,
+        AGENT_SESSIONS,
+        AGENTS,
+        CONVERSATIONS,
+        MESSAGE_MENTIONS,
+        MESSAGES,
+        ORGANIZATION_USERS,
+        ORGANIZATIONS,
+        PROJECTS,
+        REFRESH_TOKENS,
+        TASK_DEPENDENCIES,
+        TASKS,
+        USER_CREDENTIALS,
+        USERS,
     ] {
         assert!(
             tables.iter().any(|table| table == expected),
@@ -129,53 +166,118 @@ async fn core_tables_exist(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn agent_runtimes_are_scoped_to_organization_and_referenced_runtime_is_protected(
+    pool: PgPool,
+) {
+    let organization_id = create_organization(&pool).await;
+    let foreign_organization_id = create_organization(&pool).await;
+    let runtime_id = create_agent_runtime(&pool, organization_id).await;
+    create_agent_with_runtime(&pool, organization_id, runtime_id).await;
+    create_agent_with_runtime(&pool, organization_id, runtime_id).await;
+    let foreign_runtime_id = create_agent_runtime(&pool, foreign_organization_id).await;
+    let actor_id = create_actor(&pool, ActorKind::Agent).await;
+    let sql = format!(
+        "INSERT INTO {AGENTS} \
+         ({ID}, {ORGANIZATION_ID}, {ACTOR_ID}, {NAME}, {AGENT_RUNTIME_ID}) \
+         VALUES ($1, $2, $3, $4, $5)"
+    );
+    assert_foreign_key_violation(
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(Uuid::new_v4())
+            .bind(organization_id)
+            .bind(actor_id)
+            .bind(format!("foreign-agent-{actor_id}"))
+            .bind(foreign_runtime_id)
+            .execute(&pool)
+            .await,
+    );
+    let sql = format!("SELECT {ID} FROM {AGENTS} WHERE {AGENT_RUNTIME_ID} = $1 LIMIT 1");
+    let existing_agent: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(runtime_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_foreign_key_violation(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {AGENTS} SET {AGENT_RUNTIME_ID} = $2 WHERE {ID} = $1"
+        )))
+        .bind(existing_agent)
+        .bind(foreign_runtime_id)
+        .execute(&pool)
+        .await,
+    );
+    let sql = format!("DELETE FROM {AGENT_RUNTIMES} WHERE {ID} = $1");
+    let error = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(runtime_id)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("23001")
+    );
+    let unused_runtime_id = create_agent_runtime(&pool, organization_id).await;
+    let sql = format!("DELETE FROM {AGENT_RUNTIMES} WHERE {ID} = $1");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(unused_runtime_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
 async fn message_full_text_search_matches_relevant_messages(pool: PgPool) {
     let sender_id = create_actor(&pool, ActorKind::Human).await;
     let organization_id = create_organization(&pool).await;
     let conversation_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_conversations (id, organization_id, title) VALUES ($1, $2, 'Ops')",
-    )
-    .bind(conversation_id)
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {CONVERSATIONS} ({ID}, {ORGANIZATION_ID}, {TITLE}) \
+         VALUES ($1, $2, 'Ops')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(conversation_id)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let relevant_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_messages \
-         (id, conversation_id, sender_id, organization_id, content) \
-         VALUES ($1, $2, $3, $4, 'We should deploy the pipeline tonight')",
-    )
-    .bind(relevant_id)
-    .bind(conversation_id)
-    .bind(sender_id)
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO dawnplane_messages \
-         (id, conversation_id, sender_id, organization_id, content) \
-         VALUES ($1, $2, $3, $4, 'Lunch was good')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(conversation_id)
-    .bind(sender_id)
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let found: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM dawnplane_messages \
-         WHERE conversation_id = $1 \
-           AND content_tsv @@ websearch_to_tsquery('english', $2)",
-    )
-    .bind(conversation_id)
-    .bind("deploy pipeline")
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {MESSAGES} \
+         ({ID}, {CONVERSATION_ID}, {SENDER_ID}, {ORGANIZATION_ID}, {CONTENT}) \
+         VALUES ($1, $2, $3, $4, 'We should deploy the pipeline tonight')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(relevant_id)
+        .bind(conversation_id)
+        .bind(sender_id)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!(
+        "INSERT INTO {MESSAGES} \
+         ({ID}, {CONVERSATION_ID}, {SENDER_ID}, {ORGANIZATION_ID}, {CONTENT}) \
+         VALUES ($1, $2, $3, $4, 'Lunch was good')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(Uuid::new_v4())
+        .bind(conversation_id)
+        .bind(sender_id)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!(
+        "SELECT {ID} FROM {MESSAGES} \
+         WHERE {CONVERSATION_ID} = $1 \
+           AND {CONTENT_TSV} @@ websearch_to_tsquery('english', $2)"
+    );
+    let found: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(conversation_id)
+        .bind("deploy pipeline")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(found, vec![relevant_id]);
 }
 
@@ -185,132 +287,141 @@ async fn session_allows_only_one_active_run(pool: PgPool) {
     let agent_id = create_agent(&pool, organization_id).await;
     let task_id = create_task(&pool, organization_id).await;
     let session_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_agent_sessions \
-         (id, task_id, agent_id, status, organization_id, location) \
-         VALUES ($1, $2, $3, $4, $5, '/workspace')",
-    )
-    .bind(session_id)
-    .bind(task_id)
-    .bind(agent_id)
-    .bind(SessionStatus::Idle.as_str())
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let run_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_agent_runs (id, agent_id, session_id, status, organization_id) \
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(run_id)
-    .bind(agent_id)
-    .bind(session_id)
-    .bind(RunStatus::Queued.as_str())
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let duplicate = sqlx::query(
-        "INSERT INTO dawnplane_agent_runs (id, agent_id, session_id, status, organization_id) \
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(agent_id)
-    .bind(session_id)
-    .bind(RunStatus::Queued.as_str())
-    .bind(organization_id)
-    .execute(&pool)
-    .await;
-    assert!(matches!(&duplicate, Err(err) if is_unique_violation(err)));
-    let other_agent = create_agent(&pool, organization_id).await;
-    assert_foreign_key_violation(
-        sqlx::query(
-            "INSERT INTO dawnplane_agent_runs (id, agent_id, session_id, status, organization_id) \
-             VALUES ($1, $2, $3, 'succeeded', $4)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(other_agent)
+    let sql = format!(
+        "INSERT INTO {AGENT_SESSIONS} \
+         ({ID}, {TASK_ID}, {AGENT_ID}, {STATUS}, {ORGANIZATION_ID}, {LOCATION}) \
+         VALUES ($1, $2, $3, $4, $5, '/workspace')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(session_id)
+        .bind(task_id)
+        .bind(agent_id)
+        .bind(SessionStatus::Idle)
         .bind(organization_id)
         .execute(&pool)
-        .await,
+        .await
+        .unwrap();
+    let sql = format!(
+        "INSERT INTO {AGENT_RUNS} \
+         ({ID}, {AGENT_ID}, {SESSION_ID}, {STATUS}, {ORGANIZATION_ID}) \
+         VALUES ($1, $2, $3, $4, $5)"
     );
-    sqlx::query("UPDATE dawnplane_agent_runs SET status = $1 WHERE id = $2")
-        .bind(RunStatus::Succeeded.as_str())
+    let run_id = Uuid::new_v4();
+    sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+        .bind(run_id)
+        .bind(agent_id)
+        .bind(session_id)
+        .bind(RunStatus::Queued)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let duplicate = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(Uuid::new_v4())
+        .bind(agent_id)
+        .bind(session_id)
+        .bind(RunStatus::Queued)
+        .bind(organization_id)
+        .execute(&pool)
+        .await;
+    assert!(matches!(&duplicate, Err(err) if is_unique_violation(err)));
+    let other_agent = create_agent(&pool, organization_id).await;
+    let sql = format!(
+        "INSERT INTO {AGENT_RUNS} \
+         ({ID}, {AGENT_ID}, {SESSION_ID}, {STATUS}, {ORGANIZATION_ID}) \
+         VALUES ($1, $2, $3, $4, $5)"
+    );
+    assert_foreign_key_violation(
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(Uuid::new_v4())
+            .bind(other_agent)
+            .bind(session_id)
+            .bind(RunStatus::Succeeded)
+            .bind(organization_id)
+            .execute(&pool)
+            .await,
+    );
+    let sql = format!("UPDATE {AGENT_RUNS} SET {STATUS} = $1 WHERE {ID} = $2");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(RunStatus::Succeeded)
         .bind(run_id)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO dawnplane_agent_runs (id, agent_id, session_id, status, organization_id) \
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(agent_id)
-    .bind(session_id)
-    .bind(RunStatus::Queued.as_str())
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let sql = format!(
+        "INSERT INTO {AGENT_RUNS} \
+         ({ID}, {AGENT_ID}, {SESSION_ID}, {STATUS}, {ORGANIZATION_ID}) \
+         VALUES ($1, $2, $3, $4, $5)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(Uuid::new_v4())
+        .bind(agent_id)
+        .bind(session_id)
+        .bind(RunStatus::Queued)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
 }
 
 #[sqlx::test]
 async fn task_can_be_inserted_with_server_status(pool: PgPool) {
     let task_id = create_task(&pool, create_organization(&pool).await).await;
-    let status: String = sqlx::query_scalar("SELECT status FROM dawnplane_tasks WHERE id = $1")
+    let sql = format!("SELECT {STATUS} FROM {TASKS} WHERE {ID} = $1");
+    let status: TaskStatus = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(task_id)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(status, TaskStatus::Pending.as_str());
+    assert_eq!(status, TaskStatus::Pending);
 }
 
 #[sqlx::test]
 async fn parent_task_is_cleared_when_parent_deleted(pool: PgPool) {
     let organization_id = create_organization(&pool).await;
     let parent_id = create_task(&pool, organization_id).await;
-    let conversation_id: Uuid =
-        sqlx::query_scalar("SELECT conversation_id FROM dawnplane_tasks WHERE id = $1")
-            .bind(parent_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let project_id: Uuid =
-        sqlx::query_scalar("SELECT project_id FROM dawnplane_tasks WHERE id = $1")
-            .bind(parent_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let sql = format!("SELECT {CONVERSATION_ID} FROM {TASKS} WHERE {ID} = $1");
+    let conversation_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(parent_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let sql = format!("SELECT {PROJECT_ID} FROM {TASKS} WHERE {ID} = $1");
+    let project_id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(parent_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let creator_id = create_actor(&pool, ActorKind::Human).await;
     let child_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_tasks \
-         (id, project_id, conversation_id, parent_task_id, title, status, created_by_actor_id, organization_id) \
-         VALUES ($1, $2, $3, $4, 'Child', $5, $6, $7)",
-    )
-    .bind(child_id)
-    .bind(project_id)
-    .bind(conversation_id)
-    .bind(parent_id)
-    .bind(TaskStatus::Pending.as_str())
-    .bind(creator_id)
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("DELETE FROM dawnplane_tasks WHERE id = $1")
+    let sql = format!(
+        "INSERT INTO {TASKS} \
+         ({ID}, {PROJECT_ID}, {CONVERSATION_ID}, {PARENT_TASK_ID}, {TITLE}, {STATUS}, {CREATED_BY_ACTOR_ID}, {ORGANIZATION_ID}) \
+         VALUES ($1, $2, $3, $4, 'Child', $5, $6, $7)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(child_id)
+        .bind(project_id)
+        .bind(conversation_id)
+        .bind(parent_id)
+        .bind(TaskStatus::Pending)
+        .bind(creator_id)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!("DELETE FROM {TASKS} WHERE {ID} = $1");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(parent_id)
         .execute(&pool)
         .await
         .unwrap();
-    let parent: Option<Uuid> =
-        sqlx::query_scalar("SELECT parent_task_id FROM dawnplane_tasks WHERE id = $1")
-            .bind(child_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let sql = format!("SELECT {PARENT_TASK_ID} FROM {TASKS} WHERE {ID} = $1");
+    let parent: Option<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(child_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(parent, None);
 }
 
@@ -319,39 +430,45 @@ async fn deleting_empty_organization_cascades_membership_and_keeps_profiles(pool
     let organization_id = create_organization(&pool).await;
     let user_actor_id = create_actor(&pool, ActorKind::Human).await;
     let user_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_users (id, actor_id, email, name) \
-         VALUES ($1, $2, 'ada@example.com', 'Ada')",
-    )
-    .bind(user_id)
-    .bind(user_actor_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO dawnplane_organization_users (organization_id, user_id, role) \
-         VALUES ($1, $2, 'member')",
-    )
-    .bind(organization_id)
-    .bind(user_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("DELETE FROM dawnplane_organizations WHERE id = $1")
+    let sql = format!(
+        "INSERT INTO {USERS} ({ID}, {ACTOR_ID}, {EMAIL}, {NAME}) \
+         VALUES ($1, $2, 'ada@example.com', 'Ada')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(user_id)
+        .bind(user_actor_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!(
+        "INSERT INTO {ORGANIZATION_USERS} ({ORGANIZATION_ID}, {USER_ID}, {ROLE}) \
+         VALUES ($1, $2, $3)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
+        .bind(user_id)
+        .bind(OrganizationRole::Member)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!("DELETE FROM {ORGANIZATIONS} WHERE {ID} = $1");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(organization_id)
         .execute(&pool)
         .await
         .unwrap();
-    let organization_user_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM dawnplane_organization_users")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let user_count: i64 = sqlx::query_scalar("SELECT count(*) FROM dawnplane_users")
+    let sql = format!("SELECT count(*) FROM {ORGANIZATION_USERS}");
+    let organization_user_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(&pool)
         .await
         .unwrap();
-    let actor_count: i64 = sqlx::query_scalar("SELECT count(*) FROM dawnplane_actors")
+    let sql = format!("SELECT count(*) FROM {USERS}");
+    let user_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let sql = format!("SELECT count(*) FROM {ACTORS}");
+    let actor_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -365,31 +482,37 @@ async fn deleting_conversation_cascades_to_messages(pool: PgPool) {
     let sender_id = create_actor(&pool, ActorKind::Human).await;
     let organization_id = create_organization(&pool).await;
     let conversation_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO dawnplane_conversations (id, organization_id, title) VALUES ($1, $2, 'Temp')",
-    )
-    .bind(conversation_id)
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO dawnplane_messages (id, conversation_id, sender_id, organization_id, content) \
-          VALUES ($1, $2, $3, $4, 'hello')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(conversation_id)
-    .bind(sender_id)
-    .bind(organization_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("DELETE FROM dawnplane_conversations WHERE id = $1")
+    let sql = format!(
+        "INSERT INTO {CONVERSATIONS} ({ID}, {ORGANIZATION_ID}, {TITLE}) \
+         VALUES ($1, $2, 'Temp')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(conversation_id)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!(
+        "INSERT INTO {MESSAGES} \
+         ({ID}, {CONVERSATION_ID}, {SENDER_ID}, {ORGANIZATION_ID}, {CONTENT}) \
+         VALUES ($1, $2, $3, $4, 'hello')"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(Uuid::new_v4())
+        .bind(conversation_id)
+        .bind(sender_id)
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sql = format!("DELETE FROM {CONVERSATIONS} WHERE {ID} = $1");
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(conversation_id)
         .execute(&pool)
         .await
         .unwrap();
-    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM dawnplane_messages")
+    let sql = format!("SELECT count(*) FROM {MESSAGES}");
+    let remaining: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -405,37 +528,51 @@ async fn tasks_and_messages_cannot_reference_foreign_conversations(pool: PgPool)
     let foreign_task = create_task(&pool, foreign_organization).await;
     let foreign_agent = create_agent(&pool, foreign_organization).await;
     for query in [
-        "UPDATE dawnplane_tasks SET conversation_id = (SELECT conversation_id FROM dawnplane_tasks WHERE id = $2) WHERE id = $1",
-        "UPDATE dawnplane_tasks SET parent_task_id = $2 WHERE id = $1",
+        format!(
+            "UPDATE {TASKS} SET {CONVERSATION_ID} = \
+             (SELECT {CONVERSATION_ID} FROM {TASKS} WHERE {ID} = $2) WHERE {ID} = $1"
+        ),
+        format!("UPDATE {TASKS} SET {PARENT_TASK_ID} = $2 WHERE {ID} = $1"),
     ] {
         assert_foreign_key_violation(
-            sqlx::query(query)
+            sqlx::query(sqlx::AssertSqlSafe(query))
                 .bind(task)
                 .bind(foreign_task)
                 .execute(&pool)
                 .await,
         );
     }
+    let sql = format!("UPDATE {TASKS} SET {ASSIGNEE_AGENT_ID} = $2 WHERE {ID} = $1");
     assert_foreign_key_violation(
-        sqlx::query("UPDATE dawnplane_tasks SET assignee_agent_id = $2 WHERE id = $1")
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(task)
             .bind(foreign_agent)
             .execute(&pool)
             .await,
     );
+    let sql = format!(
+        "INSERT INTO {AGENT_SESSIONS} \
+         ({ID}, {ORGANIZATION_ID}, {TASK_ID}, {AGENT_ID}, {STATUS}, {LOCATION}) \
+         VALUES ($1, $2, $3, $4, $5, '/workspace')"
+    );
     assert_foreign_key_violation(
-        sqlx::query(
-            "INSERT INTO dawnplane_agent_sessions (id, organization_id, task_id, agent_id, status, location) \
-             VALUES ($1, $2, $3, $4, 'idle', '/workspace')",
-        )
-        .bind(Uuid::new_v4()).bind(foreign_organization).bind(task).bind(foreign_agent)
-        .execute(&pool).await,
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(Uuid::new_v4())
+            .bind(foreign_organization)
+            .bind(task)
+            .bind(foreign_agent)
+            .bind(SessionStatus::Idle)
+            .execute(&pool)
+            .await,
     );
     let parent = Uuid::new_v4();
-    let insert_message = "INSERT INTO dawnplane_messages (id, organization_id, conversation_id, sender_id, parent_message_id, content) \
-         SELECT $1, organization_id, conversation_id, created_by_actor_id, $3, 'message' \
-         FROM dawnplane_tasks WHERE id = $2";
-    sqlx::query(insert_message)
+    let insert_message = format!(
+        "INSERT INTO {MESSAGES} \
+         ({ID}, {ORGANIZATION_ID}, {CONVERSATION_ID}, {SENDER_ID}, {PARENT_MESSAGE_ID}, {CONTENT}) \
+         SELECT $1, {ORGANIZATION_ID}, {CONVERSATION_ID}, {CREATED_BY_ACTOR_ID}, $3, 'message' \
+         FROM {TASKS} WHERE {ID} = $2"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(insert_message.clone()))
         .bind(parent)
         .bind(task)
         .bind(None::<Uuid>)
@@ -443,7 +580,7 @@ async fn tasks_and_messages_cannot_reference_foreign_conversations(pool: PgPool)
         .await
         .unwrap();
     assert_foreign_key_violation(
-        sqlx::query(insert_message)
+        sqlx::query(sqlx::AssertSqlSafe(insert_message))
             .bind(Uuid::new_v4())
             .bind(other_task)
             .bind(parent)
