@@ -5,11 +5,14 @@ pub enum Permission {
     OrganizationRead,
     OrganizationManage,
     MemberManage,
+    ProjectRead,
+    ProjectManage,
+    TaskRead,
+    TaskManage,
     AgentRead,
     AgentManage,
     AgentRuntimeManage,
     AgentInvoke,
-    RunRead,
     RunManage,
 }
 
@@ -18,15 +21,19 @@ impl OrganizationRole {
         use Permission::*;
         matches!(
             (self, permission),
-            (_, OrganizationRead | AgentRead | RunRead | AgentInvoke)
-                | (
-                    OrganizationRole::Admin | OrganizationRole::Owner,
-                    OrganizationManage
-                        | MemberManage
-                        | AgentManage
-                        | AgentRuntimeManage
-                        | RunManage,
-                )
+            (
+                _,
+                OrganizationRead
+                    | ProjectRead
+                    | ProjectManage
+                    | TaskRead
+                    | TaskManage
+                    | AgentRead
+                    | AgentInvoke
+            ) | (
+                OrganizationRole::Admin | OrganizationRole::Owner,
+                OrganizationManage | MemberManage | AgentManage | AgentRuntimeManage | RunManage,
+            )
         )
     }
 

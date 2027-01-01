@@ -91,6 +91,7 @@
             "esbenp.prettier-vscode",
             "Vue.volar",
             "github.vscode-github-actions",
+            "bradlc.vscode-tailwindcss",
         ],
     },
 }

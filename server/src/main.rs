@@ -10,7 +10,7 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+    load_environment();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| "dawnplane=info".into()),
@@ -42,6 +42,12 @@ async fn main() -> anyhow::Result<()> {
     worker.stop().await;
     result.context("server error")?;
     Ok(())
+}
+
+fn load_environment() {
+    #[cfg(debug_assertions)]
+    dotenvy::from_filename(".env.development").ok();
+    dotenvy::dotenv().ok();
 }
 
 async fn shutdown_signal() {

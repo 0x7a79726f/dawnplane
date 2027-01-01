@@ -2,6 +2,7 @@ use chrono::{Duration, Utc};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::ErrorCode;
 use crate::application::session_cache::{invalidate_session, invalidate_user_sessions};
 use crate::application::{
     ACCESS_TOKEN_TTL_SECONDS, AuthenticationService, AuthenticationServiceError, Cache,
@@ -33,7 +34,10 @@ pub async fn signup(
         .await
         .map_err(|error| {
             if is_unique_violation(&error) {
-                OperationError::Conflict("email already exists".into())
+                OperationError::Conflict {
+                    code: ErrorCode::EmailAlreadyExists,
+                    message: "email already exists",
+                }
             } else {
                 OperationError::Database(error)
             }
@@ -79,10 +83,10 @@ pub async fn refresh(
     cache: &dyn Cache,
     request: RefreshRequest,
 ) -> Result<TokenResponse, OperationError> {
-    if request.refresh_token.is_empty() {
+    let Some(refresh_token) = request.refresh_token.filter(|token| !token.is_empty()) else {
         return Err(invalid_credentials());
-    }
-    let token_hash = hash_refresh_token(&request.refresh_token);
+    };
+    let token_hash = hash_refresh_token(&refresh_token);
     let mut tx = pool.begin().await?;
     let Some(token) = refresh_tokens::get_by_hash_for_update(&mut *tx, &token_hash).await? else {
         return Err(invalid_credentials());
@@ -111,10 +115,10 @@ pub async fn logout(
     cache: &dyn Cache,
     request: LogoutRequest,
 ) -> Result<(), OperationError> {
-    if request.refresh_token.is_empty() {
+    let Some(refresh_token) = request.refresh_token.filter(|token| !token.is_empty()) else {
         return Ok(());
-    }
-    let token_hash = hash_refresh_token(&request.refresh_token);
+    };
+    let token_hash = hash_refresh_token(&refresh_token);
     if let Some(session_id) = refresh_tokens::revoke_by_hash(pool, &token_hash).await? {
         invalidate_session(cache, session_id).await?;
     }
@@ -134,7 +138,7 @@ async fn issue_token_pair(
     let access_token = authentication.issue_access_token(user_id, session_id)?;
     Ok(TokenResponse {
         access_token,
-        refresh_token,
+        refresh_token: Some(refresh_token),
         token_type: "Bearer",
         expires_in: ACCESS_TOKEN_TTL_SECONDS,
     })
@@ -145,7 +149,10 @@ fn normalize_email(email: &str) -> String {
 }
 
 fn invalid_credentials() -> OperationError {
-    OperationError::Unauthorized("invalid email, password, or refresh token".into())
+    OperationError::Unauthorized {
+        code: ErrorCode::InvalidCredentials,
+        message: "invalid email, password, or refresh token",
+    }
 }
 
 impl From<AuthenticationServiceError> for OperationError {

@@ -6,6 +6,7 @@ pub mod agents;
 pub mod credentials;
 pub mod organization_users;
 pub mod organizations;
+pub mod projects;
 pub mod refresh_tokens;
 pub mod schema;
 pub mod tasks;

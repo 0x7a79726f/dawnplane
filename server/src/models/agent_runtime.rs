@@ -16,9 +16,18 @@ pub struct AgentRuntime {
 
 #[derive(Debug, Deserialize)]
 pub struct AgentRuntimeCreatable {
-    pub organization_id: Uuid,
     pub name: String,
     pub kind: String,
+    #[serde(default)]
+    pub config: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AgentRuntimeUpdatable {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
     #[serde(default)]
     pub config: Option<Value>,
 }

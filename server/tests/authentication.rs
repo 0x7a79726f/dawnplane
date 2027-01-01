@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use common::MemoryCache;
+use common::{MemoryCache, decode_body};
 use dawnplane::application::{ApplicationState, AuthenticationService, Cache, hash_refresh_token};
 use dawnplane::infrastructure::postgres::schema::{columns::*, tables::*};
 use dawnplane::models::{ActorKind, OrganizationRole};
@@ -48,12 +48,13 @@ async fn request(
         .await
         .unwrap();
     let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
+    let value = decode_body(content_type.as_deref(), &bytes);
     (status, value)
 }
 
@@ -88,12 +89,13 @@ async fn request_state(
         .await
         .unwrap();
     let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
+    let value = decode_body(content_type.as_deref(), &bytes);
     (status, value)
 }
 
@@ -205,7 +207,9 @@ async fn signup_creates_identity_and_returns_usable_session(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(duplicate["error"], "email already exists");
+    assert_eq!(duplicate["success"], false);
+    assert_eq!(duplicate["errors"][0]["code"], "email_already_exists");
+    assert_eq!(duplicate["errors"][0]["data"], Value::Null);
 }
 
 #[sqlx::test]
@@ -253,7 +257,11 @@ async fn signin_rejects_bad_credentials_and_issues_session(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(wrong_password["error"], unknown_user["error"]);
+    assert_eq!(
+        wrong_password["errors"][0]["code"],
+        unknown_user["errors"][0]["code"]
+    );
+    assert_eq!(wrong_password["errors"][0]["code"], "invalid_credentials");
 
     let (status, signed_in) = request(
         &pool,
@@ -340,6 +348,292 @@ async fn refresh_rotates_tokens_and_revokes_reused_sessions(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn web_query_stores_refresh_token_in_http_cookie(pool: PgPool) {
+    let response = application(&pool)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/authentication/signup?web=true")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Ada",
+                        "email": "ada@example.com",
+                        "password": "correct horse battery staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let set_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Lax"));
+    assert!(set_cookie.contains("Path=/api/authentication"));
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+    let session = decode_body(
+        Some("application/json"),
+        &response.into_body().collect().await.unwrap().to_bytes(),
+    );
+    assert!(session.get("refresh_token").is_none());
+
+    let http_request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/authentication/refresh?web=true")
+        .header("content-type", "application/json")
+        .header("cookie", &cookie)
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = application(&pool).oneshot(http_request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let rotated_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_ne!(rotated_cookie, cookie);
+    let tokens = decode_body(
+        Some("application/json"),
+        &response.into_body().collect().await.unwrap().to_bytes(),
+    );
+    assert!(tokens.get("refresh_token").is_none());
+    let (status, _) = request(
+        &pool,
+        Method::GET,
+        "/api/authentication/me",
+        None,
+        Some(tokens["access_token"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let http_request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/authentication/logout?web=true")
+        .header("content-type", "application/json")
+        .header("cookie", &rotated_cookie)
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = application(&pool).oneshot(http_request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let cleared = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(cleared.contains("Max-Age=0"));
+
+    let http_request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/authentication/refresh?web=true")
+        .header("content-type", "application/json")
+        .header("cookie", &rotated_cookie)
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = application(&pool).oneshot(http_request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = application(&pool)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/authentication/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "email": "ada@example.com",
+                        "password": "correct horse battery staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.headers().get("set-cookie").is_none());
+    let session = decode_body(
+        Some("application/json"),
+        &response.into_body().collect().await.unwrap().to_bytes(),
+    );
+    assert!(session["refresh_token"].is_string());
+}
+
+#[sqlx::test]
+async fn access_tokens_reject_bad_signatures_and_expiry(pool: PgPool) {
+    let session = signup(&pool, "ada@example.com").await;
+    let user_id = uuid::Uuid::parse_str(session["user"]["id"].as_str().unwrap()).unwrap();
+    let sql = format!("SELECT {ID} FROM {REFRESH_TOKENS} WHERE {USER_ID} = $1");
+    let session_id: uuid::Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let claims = json!({
+        "sub": user_id,
+        "sid": session_id,
+        "iat": now,
+        "exp": now + 600
+    });
+    let forged = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(b"another-secret-that-is-long-enough-here")
+            .unwrap(),
+    )
+    .unwrap();
+    let (status, _) = request(
+        &pool,
+        Method::GET,
+        "/api/authentication/me",
+        None,
+        Some(&forged),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let expired = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &json!({
+            "sub": user_id,
+            "sid": session_id,
+            "iat": now - 1200,
+            "exp": now - 1
+        }),
+        &jsonwebtoken::EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()).unwrap(),
+    )
+    .unwrap();
+    let (status, _) = request(
+        &pool,
+        Method::GET,
+        "/api/authentication/me",
+        None,
+        Some(&expired),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn cookie_refresh_and_logout_accept_empty_requests(pool: PgPool) {
+    let response = application(&pool)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/authentication/signup?web=true")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Ada",
+                        "email": "ada@example.com",
+                        "password": "correct horse battery staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let response = application(&pool)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/authentication/refresh?web=true")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let rotated_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_ne!(rotated_cookie, cookie);
+
+    let response = application(&pool)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/authentication/logout?web=true")
+                .header("cookie", &rotated_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        response
+            .headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+
+    let response = application(&pool)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/authentication/refresh?web=true")
+                .header("cookie", &rotated_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        response
+            .headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
 }
 
 #[sqlx::test]
@@ -625,9 +919,8 @@ async fn member_permissions_are_enforced(pool: PgPool) {
     let (status, _) = request_state(
         &state,
         Method::POST,
-        "/api/users",
+        &format!("/api/organizations/{organization_id}/members"),
         Some(json!({
-            "organization_id": organization_id,
             "role": 2,
             "email": "owner2@example.com",
             "name": "Owner Two"
@@ -639,9 +932,8 @@ async fn member_permissions_are_enforced(pool: PgPool) {
     let (status, member) = request_state(
         &state,
         Method::POST,
-        "/api/users",
+        &format!("/api/organizations/{organization_id}/members"),
         Some(json!({
-            "organization_id": organization_id,
             "role": 0,
             "email": "member@example.com",
             "name": "Member"
@@ -685,8 +977,8 @@ async fn member_permissions_are_enforced(pool: PgPool) {
     );
     let (status, _) = request_state(
         &state,
-        Method::POST,
-        &format!("/api/organizations/{organization_id}/archive"),
+        Method::DELETE,
+        &format!("/api/organizations/{organization_id}"),
         None,
         Some(&member_token),
     )
@@ -695,9 +987,8 @@ async fn member_permissions_are_enforced(pool: PgPool) {
     let (status, _) = request_state(
         &state,
         Method::POST,
-        "/api/users",
+        &format!("/api/organizations/{organization_id}/members"),
         Some(json!({
-            "organization_id": organization_id,
             "role": 0,
             "email": "another@example.com",
             "name": "Another"
@@ -709,7 +1000,7 @@ async fn member_permissions_are_enforced(pool: PgPool) {
     let (status, _) = request_state(
         &state,
         Method::GET,
-        &format!("/api/organizations/{organization_id}/users"),
+        &format!("/api/organizations/{organization_id}/members"),
         None,
         Some(&member_token),
     )
@@ -717,11 +1008,11 @@ async fn member_permissions_are_enforced(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = request_state(
         &state,
-        Method::POST,
-        &format!("/api/organizations/{organization_id}/archive"),
+        Method::DELETE,
+        &format!("/api/organizations/{organization_id}"),
         None,
         Some(&owner_token),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }

@@ -4,12 +4,12 @@ use uuid::Uuid;
 
 use super::schema::{
     columns::{
-        ACTOR_ID, AGENT_RUNTIME_ID, CONFIG, CREATED_AT, DESCRIPTION, ENABLED, ID, NAME,
-        ORGANIZATION_ID, USER_ID,
+        ACTOR_ID, AGENT_RUNTIME_ID, CONFIG, CREATED_AT, DESCRIPTION, ENABLED, ID, IS_ARCHIVED,
+        NAME, ORGANIZATION_ID, USER_ID,
     },
     tables::{AGENTS, ORGANIZATION_USERS},
 };
-use crate::models::{Agent, AgentCreatable};
+use crate::models::{Agent, AgentCreatable, AgentUpdatable};
 
 pub async fn create<'e, E>(
     executor: E,
@@ -40,6 +40,51 @@ where
         .await
 }
 
+pub async fn update<'e, E>(
+    executor: E,
+    id: Uuid,
+    existing: &Agent,
+    request: &AgentUpdatable,
+    config: &Value,
+) -> Result<Option<Agent>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "UPDATE {AGENTS} SET {NAME} = $2, {DESCRIPTION} = $3, {AGENT_RUNTIME_ID} = $4, \
+         {CONFIG} = $5, {ENABLED} = $6 WHERE {ID} = $1 RETURNING *"
+    );
+    sqlx::query_as::<_, Agent>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(request.name.as_deref().unwrap_or(&existing.name))
+        .bind(
+            request
+                .description
+                .as_deref()
+                .unwrap_or(&existing.description),
+        )
+        .bind(
+            request
+                .agent_runtime_id
+                .unwrap_or(existing.agent_runtime_id),
+        )
+        .bind(config)
+        .bind(request.enabled.unwrap_or(existing.enabled))
+        .fetch_optional(executor)
+        .await
+}
+
+pub async fn archive<'e, E>(executor: E, id: Uuid) -> Result<Option<Agent>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!("UPDATE {AGENTS} SET {IS_ARCHIVED} = TRUE WHERE {ID} = $1 RETURNING *");
+    sqlx::query_as::<_, Agent>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(executor)
+        .await
+}
+
 pub async fn get_by_id<'e, E>(executor: E, id: Uuid) -> Result<Option<Agent>, sqlx::Error>
 where
     E: PgExecutor<'e>,
@@ -62,6 +107,21 @@ where
     );
     sqlx::query_as::<_, Agent>(sqlx::AssertSqlSafe(sql))
         .bind(user_id)
+        .fetch_all(executor)
+        .await
+}
+
+pub async fn list_by_organization<'e, E>(
+    executor: E,
+    organization_id: Uuid,
+) -> Result<Vec<Agent>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql =
+        format!("SELECT * FROM {AGENTS} WHERE {ORGANIZATION_ID} = $1 ORDER BY {CREATED_AT}, {ID}");
+    sqlx::query_as::<_, Agent>(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
         .fetch_all(executor)
         .await
 }

@@ -1,7 +1,6 @@
 use std::net::SocketAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::Json;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{AUTHORIZATION, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -10,8 +9,9 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
 use crate::application::{ApplicationState, CacheError};
+use crate::operations::ErrorCode;
 
-use super::error::ApiError;
+use super::error::{ApiError, error_response};
 
 const WINDOW_SECONDS: u64 = 60;
 const AUTHENTICATION_LIMIT: u64 = 10;
@@ -53,11 +53,12 @@ pub(super) async fn rate_limit(
     match increment_counter(&state, &key, WINDOW_SECONDS as u32).await {
         Ok(count) if count > limit => {
             let retry_after = WINDOW_SECONDS - (now % WINDOW_SECONDS);
-            let mut response = (
+            let mut response = error_response(
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({ "error": "rate limit exceeded" })),
-            )
-                .into_response();
+                ErrorCode::RateLimited,
+                Some("rate limit exceeded".into()),
+                json!({ "retry_after": retry_after }),
+            );
             if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
                 response.headers_mut().insert(RETRY_AFTER, value);
             }

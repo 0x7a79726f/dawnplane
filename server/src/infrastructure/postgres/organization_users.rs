@@ -1,11 +1,126 @@
+use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
 use super::schema::{
-    columns::{ORGANIZATION_ID, ROLE, USER_ID},
-    tables::ORGANIZATION_USERS,
+    columns::{ACTOR_ID, CREATED_AT, EMAIL, ID, NAME, ORGANIZATION_ID, ROLE, UPDATED_AT, USER_ID},
+    tables::{ORGANIZATION_USERS, USERS},
 };
-use crate::models::OrganizationRole;
+use crate::models::{OrganizationRole, User};
+
+#[derive(sqlx::FromRow)]
+struct MemberRow {
+    id: Uuid,
+    actor_id: Uuid,
+    email: String,
+    name: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    role: OrganizationRole,
+}
+
+impl MemberRow {
+    fn into_member(self) -> (User, OrganizationRole) {
+        (
+            User {
+                id: self.id,
+                actor_id: self.actor_id,
+                email: self.email,
+                name: self.name,
+                created_at: self.created_at,
+                updated_at: self.updated_at,
+            },
+            self.role,
+        )
+    }
+}
+
+pub async fn list_members<'e, E>(
+    executor: E,
+    organization_id: Uuid,
+) -> Result<Vec<(User, OrganizationRole)>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "SELECT u.{ID}, u.{ACTOR_ID}, u.{EMAIL}, u.{NAME}, u.{CREATED_AT}, u.{UPDATED_AT}, ou.{ROLE} \
+         FROM {USERS} AS u \
+         JOIN {ORGANIZATION_USERS} AS ou ON ou.{USER_ID} = u.{ID} \
+         WHERE ou.{ORGANIZATION_ID} = $1 \
+         ORDER BY u.{CREATED_AT}, u.{ID}"
+    );
+    let rows: Vec<MemberRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
+        .fetch_all(executor)
+        .await?;
+    Ok(rows.into_iter().map(MemberRow::into_member).collect())
+}
+
+pub async fn get_member<'e, E>(
+    executor: E,
+    organization_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<(User, OrganizationRole)>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "SELECT u.{ID}, u.{ACTOR_ID}, u.{EMAIL}, u.{NAME}, u.{CREATED_AT}, u.{UPDATED_AT}, ou.{ROLE} \
+         FROM {USERS} AS u \
+         JOIN {ORGANIZATION_USERS} AS ou ON ou.{USER_ID} = u.{ID} \
+         WHERE ou.{ORGANIZATION_ID} = $1 AND u.{ID} = $2"
+    );
+    let row: Option<MemberRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
+        .bind(user_id)
+        .fetch_optional(executor)
+        .await?;
+    Ok(row.map(MemberRow::into_member))
+}
+
+pub async fn update_role<'e, E>(
+    executor: E,
+    organization_id: Uuid,
+    user_id: Uuid,
+    role: OrganizationRole,
+) -> Result<bool, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "UPDATE {ORGANIZATION_USERS} SET {ROLE} = $3 \
+         WHERE {ORGANIZATION_ID} = $1 AND {USER_ID} = $2"
+    );
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
+        .bind(user_id)
+        .bind(role)
+        .execute(executor)
+        .await?
+        .rows_affected()
+        > 0)
+}
+
+pub async fn delete<'e, E>(
+    executor: E,
+    organization_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "DELETE FROM {ORGANIZATION_USERS} \
+         WHERE {ORGANIZATION_ID} = $1 AND {USER_ID} = $2"
+    );
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
+        .bind(user_id)
+        .execute(executor)
+        .await?
+        .rows_affected()
+        > 0)
+}
 
 pub async fn get_role<'e, E>(
     executor: E,

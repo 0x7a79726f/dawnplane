@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use crate::models::ValidationError;
+use crate::operations::ErrorCode;
 
 #[derive(Debug, Error)]
 pub enum AgentRuntimeError {
@@ -16,4 +17,17 @@ pub enum AgentRuntimeError {
     ExecutionFailed(String),
     #[error("invalid runtime response: {0}")]
     InvalidResponse(String),
+}
+
+impl AgentRuntimeError {
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Validation(error) => error.code(),
+            Self::Unsupported(_) => ErrorCode::RuntimeUnsupported,
+            Self::Upstream(_) => ErrorCode::RuntimeUpstreamError,
+            Self::Rejected(_) => ErrorCode::RuntimeRejected,
+            Self::ExecutionFailed(_) => ErrorCode::RuntimeExecutionFailed,
+            Self::InvalidResponse(_) => ErrorCode::RuntimeInvalidResponse,
+        }
+    }
 }

@@ -4,6 +4,40 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use dawnplane::application::{Cache, CacheError};
+use serde_json::Value;
+
+#[allow(dead_code)]
+pub fn decode_body(content_type: Option<&str>, bytes: &[u8]) -> Value {
+    if bytes.is_empty() {
+        return Value::Null;
+    }
+    if content_type.is_some_and(|value| value.starts_with("text/event-stream")) {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let data = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return serde_json::from_str(&data).unwrap();
+    }
+    let body: Value = serde_json::from_slice(bytes).unwrap();
+    match body["success"].as_bool() {
+        Some(true) => {
+            assert!(body.get("data").is_some());
+            body["data"].clone()
+        }
+        Some(false) => {
+            let errors = body["errors"].as_array().unwrap();
+            assert!(!errors.is_empty());
+            for error in errors {
+                assert!(error["code"].is_string());
+                assert!(error.get("data").is_some());
+            }
+            body
+        }
+        None => panic!("response is not an API envelope: {body}"),
+    }
+}
 
 struct Entry {
     value: Vec<u8>,

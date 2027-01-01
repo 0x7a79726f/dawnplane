@@ -11,6 +11,7 @@ use crate::models::{AgentRuntime, AgentRuntimeCreatable, OrganizationRole};
 pub async fn create<'e, E>(
     executor: E,
     id: Uuid,
+    organization_id: Uuid,
     request: &AgentRuntimeCreatable,
     config: &Value,
 ) -> Result<AgentRuntime, sqlx::Error>
@@ -24,12 +25,48 @@ where
     );
     sqlx::query_as::<_, AgentRuntime>(sqlx::AssertSqlSafe(sql))
         .bind(id)
-        .bind(request.organization_id)
+        .bind(organization_id)
         .bind(&request.name)
         .bind(&request.kind)
         .bind(config)
         .fetch_one(executor)
         .await
+}
+
+pub async fn update<'e, E>(
+    executor: E,
+    id: Uuid,
+    name: &str,
+    kind: &str,
+    config: &Value,
+) -> Result<Option<AgentRuntime>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "UPDATE {AGENT_RUNTIMES} SET {NAME} = $2, {KIND} = $3, {CONFIG} = $4 \
+         WHERE {ID} = $1 RETURNING *"
+    );
+    sqlx::query_as::<_, AgentRuntime>(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(name)
+        .bind(kind)
+        .bind(config)
+        .fetch_optional(executor)
+        .await
+}
+
+pub async fn delete<'e, E>(executor: E, id: Uuid) -> Result<bool, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!("DELETE FROM {AGENT_RUNTIMES} WHERE {ID} = $1");
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .execute(executor)
+        .await?
+        .rows_affected()
+        > 0)
 }
 
 pub async fn get_by_id<'e, E>(executor: E, id: Uuid) -> Result<Option<AgentRuntime>, sqlx::Error>
@@ -58,6 +95,22 @@ where
     sqlx::query_as::<_, AgentRuntime>(sqlx::AssertSqlSafe(sql))
         .bind(user_id)
         .bind(OrganizationRole::Admin)
+        .fetch_all(executor)
+        .await
+}
+
+pub async fn list_by_organization<'e, E>(
+    executor: E,
+    organization_id: Uuid,
+) -> Result<Vec<AgentRuntime>, sqlx::Error>
+where
+    E: PgExecutor<'e>,
+{
+    let sql = format!(
+        "SELECT * FROM {AGENT_RUNTIMES} WHERE {ORGANIZATION_ID} = $1 ORDER BY {CREATED_AT}, {ID}"
+    );
+    sqlx::query_as::<_, AgentRuntime>(sqlx::AssertSqlSafe(sql))
+        .bind(organization_id)
         .fetch_all(executor)
         .await
 }

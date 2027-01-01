@@ -48,7 +48,7 @@ pub fn spawn_agent_worker(state: ApplicationState) -> AgentWorker {
         .with_config(Config::default().queue(AGENT_RUN_QUEUE).batch_size(1))
         .with_pubsub()
         .poll_with_strategy(Strategy::new().interval(WORKER_POLL_INTERVAL));
-    let context = WorkerContext::new("dawnplane-agent-worker");
+    let context = WorkerContext::new(&format!("dawnplane-agent-worker-{}", Uuid::new_v4()));
     let worker = WorkerBuilder::new(context.clone())
         .backend(backend)
         .data(state)

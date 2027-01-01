@@ -2,7 +2,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::infrastructure::postgres::{organization_users, organizations};
-use crate::models::{Organization, OrganizationCreatable, OrganizationRole, validate_organization};
+use crate::models::{
+    Organization, OrganizationCreatable, OrganizationRole, OrganizationUpdatable,
+    validate_organization,
+};
 
 use super::error::OperationError;
 
@@ -27,6 +30,26 @@ pub async fn create_organization(
 
 pub async fn get_organization(pool: &PgPool, id: Uuid) -> Result<Organization, OperationError> {
     organizations::get_by_id(pool, id)
+        .await?
+        .ok_or(OperationError::NotFound("organization"))
+}
+
+pub async fn list_organizations(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<Organization>, OperationError> {
+    Ok(organizations::list_for_user(pool, user_id).await?)
+}
+
+pub async fn update_organization(
+    pool: &PgPool,
+    id: Uuid,
+    request: OrganizationUpdatable,
+) -> Result<Organization, OperationError> {
+    let existing = get_organization(pool, id).await?;
+    let name = request.name.as_deref().unwrap_or(&existing.name);
+    validate_organization(name)?;
+    organizations::update(pool, id, name)
         .await?
         .ok_or(OperationError::NotFound("organization"))
 }

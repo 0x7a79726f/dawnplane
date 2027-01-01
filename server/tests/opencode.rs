@@ -211,8 +211,8 @@ async fn create_opencode_runtime(
     operations::create_agent_runtime(
         pool,
         registry,
+        organization_id,
         AgentRuntimeCreatable {
-            organization_id,
             name: format!("opencode-{}", Uuid::new_v4()),
             kind: "opencode".into(),
             config: Some(json!({ "base_url": base_url })),
@@ -233,8 +233,8 @@ async fn create_opencode_agent(
     operations::create_agent(
         pool,
         registry,
+        organization_id,
         AgentCreatable {
-            organization_id,
             name: name.into(),
             description: String::new(),
             agent_runtime_id,
@@ -380,7 +380,7 @@ async fn agent_invocation_queues_and_processes_runs_by_session(pool: PgPool) {
         .unwrap();
     let failed = operations::get_run(&pool, failed.id).await.unwrap();
     assert_eq!(failed.status, RunStatus::Failed);
-    assert!(failed.error.unwrap().contains("OpenCode returned 400"));
+    assert_eq!(failed.error.as_deref(), Some("runtime_rejected"));
     let sql = format!("SELECT {STATUS} FROM {AGENT_SESSIONS} WHERE {AGENT_ID} = $1");
     let status: SessionStatus = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(agent.id)
@@ -508,13 +508,12 @@ async fn invoke_rejects_unsupported_runtime_and_invalid_input(pool: PgPool) {
     let registry = AgentRuntimeRegistry::new();
     let organization_id = create_organization(&pool).await;
     let request = AgentRuntimeCreatable {
-        organization_id,
         name: "bad".into(),
         kind: "missing".into(),
         config: Some(json!({})),
     };
     assert!(matches!(
-        operations::create_agent_runtime(&pool, &registry, request).await,
+        operations::create_agent_runtime(&pool, &registry, organization_id, request).await,
         Err(OperationError::Runtime(AgentRuntimeError::Unsupported(_)))
     ));
     let (base_url, _) = spawn_stub().await;
@@ -743,13 +742,13 @@ async fn exhausted_attempts_block_the_session_until_requeue(pool: PgPool) {
     )
     .await
     .unwrap_err();
-    assert!(matches!(error, OperationError::Conflict(_)));
+    assert!(matches!(error, OperationError::Conflict { .. }));
     let requeued = operations::requeue_agent_run(&pool, run.id).await.unwrap();
     assert_eq!(requeued.status, RunStatus::Queued);
     let error = operations::requeue_agent_run(&pool, run.id)
         .await
         .unwrap_err();
-    assert!(matches!(error, OperationError::Conflict(_)));
+    assert!(matches!(error, OperationError::Conflict { .. }));
     operations::process_agent_run(&pool, &registry, run.id)
         .await
         .unwrap();
@@ -783,8 +782,8 @@ async fn concurrent_first_invocations_share_the_session_and_report_conflict(pool
     };
     let (first, second) = tokio::join!(invoke(), invoke());
     let run = match (first, second) {
-        (Ok(run), Err(OperationError::Conflict(_)))
-        | (Err(OperationError::Conflict(_)), Ok(run)) => run,
+        (Ok(run), Err(OperationError::Conflict { .. }))
+        | (Err(OperationError::Conflict { .. }), Ok(run)) => run,
         other => panic!("expected one queued run and one conflict: {other:?}"),
     };
     operations::process_agent_run(&pool, &registry, run.id)
@@ -817,16 +816,15 @@ async fn apalis_worker_processes_a_persisted_run(pool: PgPool) {
     .await
     .unwrap();
     stub.lose_next_ack.store(true, Ordering::SeqCst);
-    let worker = dawnplane::infrastructure::apalis::spawn_agent_worker(
-        dawnplane::application::ApplicationState::new(
-            pool.clone(),
-            dawnplane::application::AuthenticationService::new(
-                "dawnplane-test-jwt-secret-at-least-32-bytes",
-            )
-            .unwrap(),
-            std::sync::Arc::new(common::MemoryCache::default()),
-        ),
+    let state = dawnplane::application::ApplicationState::new(
+        pool.clone(),
+        dawnplane::application::AuthenticationService::new(
+            "dawnplane-test-jwt-secret-at-least-32-bytes",
+        )
+        .unwrap(),
+        std::sync::Arc::new(common::MemoryCache::default()),
     );
+    let worker = dawnplane::infrastructure::apalis::spawn_agent_worker(state.clone());
     let completed = tokio::time::timeout(std::time::Duration::from_secs(12), async {
         loop {
             let current = operations::get_run(&pool, run.id).await.unwrap();
@@ -840,11 +838,35 @@ async fn apalis_worker_processes_a_persisted_run(pool: PgPool) {
     worker.stop().await;
     assert_eq!(completed.unwrap().attempts, 2);
     assert_eq!(stub.prompts.load(Ordering::SeqCst), 1);
+    let restarted_run = operations::invoke_agent(
+        &pool,
+        &registry,
+        agent.id,
+        AgentInvocable {
+            prompt: "Restart".into(),
+            task_id,
+        },
+    )
+    .await
+    .unwrap();
+    let worker = dawnplane::infrastructure::apalis::spawn_agent_worker(state);
+    let completed = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        loop {
+            let current = operations::get_run(&pool, restarted_run.id).await.unwrap();
+            if current.status == RunStatus::Succeeded {
+                break current;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    worker.stop().await;
+    assert!(completed.is_ok());
     let sql = format!("SELECT count(*) FROM {APALIS_JOBS} WHERE {JOB_TYPE} = $1");
     let jobs: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(dawnplane::infrastructure::apalis::AGENT_RUN_QUEUE)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(jobs, 1);
+    assert_eq!(jobs, 2);
 }

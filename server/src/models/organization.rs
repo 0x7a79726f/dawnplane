@@ -15,3 +15,9 @@ pub struct Organization {
 pub struct OrganizationCreatable {
     pub name: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct OrganizationUpdatable {
+    #[serde(default)]
+    pub name: Option<String>,
+}

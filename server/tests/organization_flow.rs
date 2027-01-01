@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use common::MemoryCache;
+use common::{MemoryCache, decode_body};
 use dawnplane::application::{ApplicationState, AuthenticationService};
 use dawnplane::infrastructure::postgres::schema::{columns::*, tables::*};
 use dawnplane::models::OrganizationRole;
@@ -46,12 +46,13 @@ async fn request_with_token(
         .await
         .unwrap();
     let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let value = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
+    let value = decode_body(content_type.as_deref(), &bytes);
     (status, value)
 }
 
@@ -97,9 +98,8 @@ async fn agent_runtime_config_is_separate_from_agent_config(pool: PgPool) {
     let (status, error) = request_with_token(
         &pool,
         Method::POST,
-        "/api/agent-runtimes",
+        &format!("/api/organizations/{organization_id}/agent-runtimes"),
         Some(json!({
-            "organization_id": organization_id,
             "name": "Invalid",
             "kind": "opencode",
             "config": { "agent": "build" }
@@ -108,13 +108,22 @@ async fn agent_runtime_config_is_separate_from_agent_config(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(error["error"].as_str().unwrap().contains("base_url"));
+    assert_eq!(error["errors"][0]["code"], "field_invalid");
+    assert_eq!(
+        error["errors"][0]["data"]["field"],
+        "opencode runtime config"
+    );
+    assert!(
+        error["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("base_url")
+    );
     let (status, runtime) = request_with_token(
         &pool,
         Method::POST,
-        "/api/agent-runtimes",
+        &format!("/api/organizations/{organization_id}/agent-runtimes"),
         Some(json!({
-            "organization_id": organization_id,
             "name": "Team OpenCode",
             "kind": "opencode",
             "config": { "base_url": "http://127.0.0.1:4096" }
@@ -127,9 +136,8 @@ async fn agent_runtime_config_is_separate_from_agent_config(pool: PgPool) {
     let (status, error) = request_with_token(
         &pool,
         Method::POST,
-        "/api/agents",
+        &format!("/api/organizations/{organization_id}/agents"),
         Some(json!({
-            "organization_id": organization_id,
             "name": "invalid-coder",
             "agent_runtime_id": runtime_id,
             "config": { "base_url": "http://127.0.0.1:4096" }
@@ -138,13 +146,19 @@ async fn agent_runtime_config_is_separate_from_agent_config(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(error["error"].as_str().unwrap().contains("unknown field"));
+    assert_eq!(error["errors"][0]["code"], "field_invalid");
+    assert_eq!(error["errors"][0]["data"]["field"], "opencode agent config");
+    assert!(
+        error["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown field")
+    );
     let (status, agent) = request_with_token(
         &pool,
         Method::POST,
-        "/api/agents",
+        &format!("/api/organizations/{organization_id}/agents"),
         Some(json!({
-            "organization_id": organization_id,
             "name": "coder",
             "agent_runtime_id": runtime_id,
             "config": { "agent": "build" }
@@ -208,9 +222,8 @@ async fn user_belongs_to_organization(pool: PgPool) {
     let (status, user) = request_with_token(
         &pool,
         Method::POST,
-        "/api/users",
+        &format!("/api/organizations/{organization_id}/members"),
         Some(json!({
-            "organization_id": organization_id,
             "role": 0,
             "email": "ada@example.com",
             "name": "Ada"
@@ -231,7 +244,7 @@ async fn user_belongs_to_organization(pool: PgPool) {
     let (status, fetched) = request_with_token(
         &pool,
         Method::GET,
-        &format!("/api/users/{user_id}"),
+        &format!("/api/organizations/{organization_id}/members/{user_id}"),
         None,
         Some(&owner_token),
     )
@@ -241,7 +254,7 @@ async fn user_belongs_to_organization(pool: PgPool) {
     let (status, organization_users) = request_with_token(
         &pool,
         Method::GET,
-        &format!("/api/organizations/{organization_id}/users"),
+        &format!("/api/organizations/{organization_id}/members"),
         None,
         Some(&owner_token),
     )
@@ -261,9 +274,8 @@ async fn user_belongs_to_organization(pool: PgPool) {
     let (status, error) = request_with_token(
         &pool,
         Method::POST,
-        "/api/users",
+        &format!("/api/organizations/{second_organization_id}/members"),
         Some(json!({
-            "organization_id": second_organization_id,
             "role": 0,
             "email": "ada@example.com",
             "name": "Ada Duplicate"
@@ -272,10 +284,5 @@ async fn user_belongs_to_organization(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(
-        error["error"]
-            .as_str()
-            .unwrap()
-            .contains("email already exists")
-    );
+    assert_eq!(error["errors"][0]["code"], "email_already_exists");
 }

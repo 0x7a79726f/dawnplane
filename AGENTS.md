@@ -16,9 +16,9 @@ cd server
 mise run dev:environment
 mise run dev:environment:rm
 
-# Run server (dotenv loads server/.env relative to cwd)
+# Run server (debug builds load server/.env.development, then server/.env relative to cwd)
 cd server
-cp .env.example .env
+cp .env.example .env.development
 cargo run
 
 # Checks

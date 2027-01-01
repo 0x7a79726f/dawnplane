@@ -26,6 +26,7 @@ pub mod columns {
     pub const ASSIGNEE_AGENT_ID: &str = "assignee_agent_id";
     pub const ATTEMPTS: &str = "attempts";
     pub const CLAIM_ID: &str = "claim_id";
+    pub const COMPLETED_AT: &str = "completed_at";
     pub const CONFIG: &str = "config";
     pub const CONTENT: &str = "content";
     pub const CONTENT_TSV: &str = "content_tsv";
@@ -47,6 +48,7 @@ pub mod columns {
     pub const LAST_ACTIVE_AT: &str = "last_active_at";
     pub const LEASE_EXPIRES_AT: &str = "lease_expires_at";
     pub const LOCATION: &str = "location";
+    pub const METADATA: &str = "metadata";
     pub const NAME: &str = "name";
     pub const ORGANIZATION_ID: &str = "organization_id";
     pub const OUTPUT: &str = "output";
@@ -64,5 +66,6 @@ pub mod columns {
     pub const TASK_ID: &str = "task_id";
     pub const TITLE: &str = "title";
     pub const TOKEN_HASH: &str = "token_hash";
+    pub const UPDATED_AT: &str = "updated_at";
     pub const USER_ID: &str = "user_id";
 }

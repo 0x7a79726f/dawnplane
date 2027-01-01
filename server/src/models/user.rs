@@ -21,3 +21,23 @@ pub struct UserCreatable {
     pub email: String,
     pub name: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct MemberCreatable {
+    pub role: OrganizationRole,
+    pub email: String,
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MemberUpdatable {
+    pub role: OrganizationRole,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OrganizationMember {
+    #[serde(flatten)]
+    pub user: User,
+    pub organization_id: Uuid,
+    pub role: OrganizationRole,
+}

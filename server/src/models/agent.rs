@@ -22,7 +22,6 @@ pub struct Agent {
 
 #[derive(Debug, Deserialize)]
 pub struct AgentCreatable {
-    pub organization_id: Uuid,
     pub name: String,
     #[serde(default)]
     pub description: String,
@@ -35,6 +34,20 @@ pub struct AgentCreatable {
 
 fn default_enabled() -> bool {
     true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AgentUpdatable {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub agent_runtime_id: Option<Uuid>,
+    #[serde(default)]
+    pub config: Option<Value>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]

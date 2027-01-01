@@ -99,7 +99,6 @@ fn roles_map_to_permissions() {
     let member_allowed = [
         Permission::OrganizationRead,
         Permission::AgentRead,
-        Permission::RunRead,
         Permission::AgentInvoke,
     ];
     let admin_only = [

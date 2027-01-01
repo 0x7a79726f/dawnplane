@@ -97,5 +97,5 @@ impl AuthorizationService {
 }
 
 fn forbidden() -> OperationError {
-    OperationError::Forbidden("insufficient permissions".into())
+    OperationError::Forbidden
 }

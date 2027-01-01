@@ -1,8 +1,12 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::ErrorCode;
 use crate::infrastructure::postgres::{actors, organization_users, organizations, users};
-use crate::models::{ActorKind, User, UserCreatable, validate_user};
+use crate::models::{
+    ActorKind, MemberCreatable, OrganizationMember, OrganizationRole, User, UserCreatable,
+    validate_user,
+};
 
 use super::error::{OperationError, is_unique_violation};
 
@@ -22,7 +26,10 @@ pub async fn create_user(pool: &PgPool, request: UserCreatable) -> Result<User, 
         .await
         .map_err(|err| {
             if is_unique_violation(&err) {
-                OperationError::Conflict("email already exists".into())
+                OperationError::Conflict {
+                    code: ErrorCode::EmailAlreadyExists,
+                    message: "email already exists",
+                }
             } else {
                 OperationError::Database(err)
             }
@@ -46,4 +53,107 @@ pub async fn list_users(pool: &PgPool, organization_id: Uuid) -> Result<Vec<User
         return Err(OperationError::NotFound("organization"));
     }
     Ok(users::list_by_organization(pool, organization_id).await?)
+}
+
+pub async fn list_members(
+    pool: &PgPool,
+    organization_id: Uuid,
+) -> Result<Vec<OrganizationMember>, OperationError> {
+    if organizations::get_by_id(pool, organization_id)
+        .await?
+        .is_none()
+    {
+        return Err(OperationError::NotFound("organization"));
+    }
+    let members = organization_users::list_members(pool, organization_id).await?;
+    Ok(members
+        .into_iter()
+        .map(|(user, role)| OrganizationMember {
+            user,
+            organization_id,
+            role,
+        })
+        .collect())
+}
+
+pub async fn get_member(
+    pool: &PgPool,
+    organization_id: Uuid,
+    user_id: Uuid,
+) -> Result<OrganizationMember, OperationError> {
+    let (user, role) = organization_users::get_member(pool, organization_id, user_id)
+        .await?
+        .ok_or(OperationError::NotFound("member"))?;
+    Ok(OrganizationMember {
+        user,
+        organization_id,
+        role,
+    })
+}
+
+pub async fn create_member(
+    pool: &PgPool,
+    actor_role: OrganizationRole,
+    organization_id: Uuid,
+    request: MemberCreatable,
+) -> Result<OrganizationMember, OperationError> {
+    if !actor_role.can_assign(request.role) {
+        return Err(OperationError::Forbidden);
+    }
+    let user = create_user(
+        pool,
+        UserCreatable {
+            organization_id,
+            role: request.role,
+            email: request.email,
+            name: request.name,
+        },
+    )
+    .await?;
+    Ok(OrganizationMember {
+        user,
+        organization_id,
+        role: request.role,
+    })
+}
+
+pub async fn update_member(
+    pool: &PgPool,
+    actor_role: OrganizationRole,
+    organization_id: Uuid,
+    user_id: Uuid,
+    role: OrganizationRole,
+) -> Result<OrganizationMember, OperationError> {
+    let (user, existing_role) = organization_users::get_member(pool, organization_id, user_id)
+        .await?
+        .ok_or(OperationError::NotFound("member"))?;
+    if !actor_role.can_assign(existing_role) || !actor_role.can_assign(role) {
+        return Err(OperationError::Forbidden);
+    }
+    if !organization_users::update_role(pool, organization_id, user_id, role).await? {
+        return Err(OperationError::NotFound("member"));
+    }
+    Ok(OrganizationMember {
+        user,
+        organization_id,
+        role,
+    })
+}
+
+pub async fn delete_member(
+    pool: &PgPool,
+    actor_role: OrganizationRole,
+    organization_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), OperationError> {
+    let (_, existing_role) = organization_users::get_member(pool, organization_id, user_id)
+        .await?
+        .ok_or(OperationError::NotFound("member"))?;
+    if !actor_role.can_assign(existing_role) {
+        return Err(OperationError::Forbidden);
+    }
+    if !organization_users::delete(pool, organization_id, user_id).await? {
+        return Err(OperationError::NotFound("member"));
+    }
+    Ok(())
 }

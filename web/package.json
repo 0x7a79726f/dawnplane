@@ -10,12 +10,18 @@
         "preview": "vite preview"
     },
     "dependencies": {
+        "@fontsource-variable/fira-code": "^6.0.2",
+        "@fontsource-variable/inter": "^6.0.3",
+        "@fontsource/playfair-display": "^6.0.2",
+        "@iconify/vue": "^5.0.6",
         "@vueuse/core": "^15.1.0",
         "pinia": "^4.1.1",
         "vue": "^3.5.48",
+        "vue-i18n": "^11.7.3",
         "vue-router": "^5.7.7"
     },
     "devDependencies": {
+        "@intlify/unplugin-vue-i18n": "^11.3.0",
         "@tailwindcss/vite": "^4.3.5",
         "@types/node": "^26.6.12",
         "@vitejs/plugin-vue": "^6.1.2",

@@ -4,6 +4,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::ErrorCode;
 use crate::agent_runtimes::{AgentRuntimeError, AgentRuntimeRegistry};
 use crate::infrastructure::apalis;
 use crate::infrastructure::postgres::{agent_runs, agent_runtimes, agent_sessions, agents, tasks};
@@ -84,7 +85,10 @@ pub async fn invoke_agent(
         if error.as_database_error().and_then(|db| db.constraint())
             == Some("dawnplane_agent_runs_one_active_per_session_id_idx")
         {
-            OperationError::Conflict("agent already has an active run".into())
+            OperationError::Conflict {
+                code: ErrorCode::AgentAlreadyRunning,
+                message: "agent already has an active run",
+            }
         } else {
             error.into()
         }
@@ -102,13 +106,17 @@ pub async fn requeue_agent_run(pool: &PgPool, id: Uuid) -> Result<AgentRun, Oper
         .await?
         .ok_or(OperationError::NotFound("run"))?;
     if run.status != RunStatus::ReconciliationPending {
-        return Err(OperationError::Conflict(
-            "run is not awaiting reconciliation".into(),
-        ));
+        return Err(OperationError::Conflict {
+            code: ErrorCode::RunNotAwaitingReconciliation,
+            message: "run is not awaiting reconciliation",
+        });
     }
     let run = agent_runs::prepare_requeue(&mut *tx, id)
         .await?
-        .ok_or_else(|| OperationError::Conflict("run changed while requeuing".into()))?;
+        .ok_or(OperationError::Conflict {
+            code: ErrorCode::RunChangedWhileRequeuing,
+            message: "run changed while requeuing",
+        })?;
     apalis::enqueue_agent_run(&mut tx, run.id)
         .await
         .map_err(OperationError::Scheduler)?;
@@ -185,20 +193,23 @@ pub async fn process_agent_run(
         }
         Err(error @ AgentRuntimeError::ExecutionFailed(_))
         | Err(error @ AgentRuntimeError::Rejected(_)) => {
-            let error = error.to_string();
+            tracing::error!(%error, run_id = %run.id, "agent run failed");
+            let code = error.code();
             finish_run(
                 pool,
                 &run,
                 claim_id,
                 RunStatus::Failed,
                 None,
-                Some(&error),
+                Some(code.as_str()),
                 SessionStatus::Failed,
             )
             .await?;
             Ok(())
         }
         Err(error) => {
+            tracing::error!(%error, run_id = %run.id, "agent run attempt failed");
+            let code = error.code();
             let message = error.to_string();
             let status = if run.attempts >= MAX_RUN_ATTEMPTS {
                 RunStatus::ReconciliationPending
@@ -207,7 +218,8 @@ pub async fn process_agent_run(
             };
             let mut tx = pool.begin().await?;
             let updated =
-                agent_runs::release_claim(&mut *tx, run.id, claim_id, status, &message).await?;
+                agent_runs::release_claim(&mut *tx, run.id, claim_id, status, code.as_str())
+                    .await?;
             tx.commit().await?;
             if updated.is_none() || status == RunStatus::ReconciliationPending {
                 Ok(())

@@ -1,0 +1,223 @@
+{
+    "actions": {
+        "addMemberRecord": "Add member record",
+        "archiveResource": "Archive {resource}",
+        "cancel": "Cancel",
+        "close": "Close",
+        "createResource": "Create {resource}",
+        "deleteResource": "Delete {resource}",
+        "edit": "Edit",
+        "editResource": "Edit {resource}",
+        "editRole": "Edit role",
+        "hideAdvancedFields": "Hide advanced fields",
+        "removeMember": "Remove member",
+        "saveChanges": "Save changes",
+        "saving": "Saving…",
+        "showAdvancedFields": "Show advanced fields",
+        "signOut": "Sign out",
+        "signingOut": "Signing out…",
+        "tryAgain": "Try again",
+        "working": "Working…"
+    },
+    "auth": {
+        "createAccountAction": "Create account",
+        "createAccountLink": "Create an account",
+        "hasAccountPrompt": "Already have an account?",
+        "loginAction": "Sign in",
+        "loginTitle": "Welcome Back!",
+        "newPrompt": "New here?",
+        "signupTitle": "Create an account",
+        "waiting": "Please wait…"
+    },
+    "choices": {
+        "chooseRuntime": "Choose a runtime",
+        "unassigned": "Unassigned"
+    },
+    "common": {
+        "account": "Account",
+        "active": "Active",
+        "allStatuses": "All statuses",
+        "archived": "Archived",
+        "archivedCount": "Archived ({count})",
+        "archivedSuffix": " (archived)",
+        "backToResource": "Back to {resource}",
+        "backToWorkspace": "Back to workspace",
+        "disabled": "Disabled",
+        "enabled": "Enabled",
+        "loadingResource": "Loading {resource}…",
+        "noDescription": "No description",
+        "none": "None",
+        "openCode": "OpenCode",
+        "projectFallback": "Project",
+        "restoringSession": "Restoring your session…",
+        "unassigned": "Unassigned"
+    },
+    "details": {
+        "agentRuntime": "Agent runtime",
+        "agentRuntimeId": "Runtime ID",
+        "assignee": "Assignee",
+        "baseUrl": "Base URL",
+        "completed": "Completed",
+        "conversationId": "Conversation ID",
+        "description": "Description",
+        "email": "Email",
+        "id": "ID",
+        "inheritsProjectLocation": "Inherits the project location",
+        "location": "Location",
+        "metadata": "Metadata",
+        "openCodeAgent": "OpenCode agent",
+        "parentTask": "Parent task",
+        "role": "Role",
+        "runtimeKind": "Runtime kind",
+        "serverDefault": "Server default",
+        "status": "Status"
+    },
+    "errors": {
+        "archivedProjectTask": "You can't create a task in an archived project.",
+        "forbidden": "You don't have access to this resource.",
+        "network": "Could not reach Dawnplane. Check your connection and try again.",
+        "noPermission": "You don't have permission to make this change.",
+        "notFound": "This resource could not be found.",
+        "requestFailed": "Request failed ({status}).",
+        "runtimeAdminOnly": "Only organization admins and owners can manage agent runtimes.",
+        "sessionChanged": "Session changed.",
+        "signIn": "Sign in to continue.",
+        "tooManyRequests": "Too many requests. Try again in a moment.",
+        "unavailable": "Dawnplane is temporarily unavailable.",
+        "unexpectedResponse": "Dawnplane returned an unexpected response."
+    },
+    "fields": {
+        "agent": "OpenCode agent name",
+        "assignee": "Assignee",
+        "baseUrl": "OpenCode base URL",
+        "conversationId": "Existing conversation ID",
+        "description": "Description",
+        "email": "Email",
+        "enabled": "Enabled",
+        "kind": "Runtime kind",
+        "location": "Location",
+        "locationOverride": "Location override",
+        "metadata": "Metadata (JSON)",
+        "name": "Name",
+        "parentTask": "Parent task ID",
+        "password": "Password",
+        "role": "Role",
+        "runtime": "Agent runtime",
+        "status": "Status",
+        "title": "Title"
+    },
+    "forms": {
+        "createRuntimeFirst": "Create an {link} first.",
+        "invalid": "Check the form and try again.",
+        "json": "{field} must be valid JSON other than null.",
+        "memberRecordNotice": "This creates a new member record. It doesn't send an invitation or enable sign-in. Use an email that isn't already registered.",
+        "required": "{field} is required.",
+        "url": "Use an HTTP or HTTPS base URL.",
+        "uuid": "{field} must be a valid UUID."
+    },
+    "hints": {
+        "agent": "Leave blank to use the OpenCode default.",
+        "baseUrl": "HTTP or HTTPS URL reachable from the Dawnplane server.",
+        "conversation": "Leave blank to create a conversation automatically.",
+        "location": "Workspace path on the agent runtime host.",
+        "locationOverride": "Leave blank to use the project location.",
+        "parentTask": "Choose a task from this project or enter a task ID from the same organization."
+    },
+    "list": {
+        "archiveFilter": "Archive filter",
+        "empty": "No {resource} yet.",
+        "emptyArchived": "No archived {resource} yet.",
+        "emptyArchivedFiltered": "No archived {resource} match this status.",
+        "emptyFiltered": "No {resource} match this status.",
+        "getStarted": "Use “{action}” to get started."
+    },
+    "notFound": {
+        "back": "Back to organizations",
+        "eyebrow": "404",
+        "title": "Page not found"
+    },
+    "pageErrors": {
+        "accessDenied": "Access denied",
+        "loadFailed": "Could not load this page",
+        "resourceNotFound": "Resource not found"
+    },
+    "resources": {
+        "agentRuntimes": {
+            "description": "Manage the OpenCode servers that host your agents.",
+            "singular": "agent runtime",
+            "title": "Agent runtimes"
+        },
+        "agents": {
+            "description": "Configure the agents your team can assign to tasks.",
+            "singular": "agent",
+            "title": "Agents"
+        },
+        "members": {
+            "description": "View the people and roles in this organization.",
+            "singular": "member record",
+            "title": "Members"
+        },
+        "organizations": {
+            "description": "Choose a workspace or create one for your team.",
+            "singular": "organization",
+            "title": "Organizations"
+        },
+        "projects": {
+            "description": "Workspaces and tasks in this organization.",
+            "singular": "project",
+            "title": "Projects"
+        },
+        "tasks": {
+            "description": "Track work, status, and agent assignments in this project.",
+            "singular": "task",
+            "title": "Tasks"
+        }
+    },
+    "roles": {
+        "0": "Member",
+        "1": "Admin",
+        "2": "Owner"
+    },
+    "taskStatus": {
+        "0": "Pending",
+        "1": "In progress",
+        "2": "Blocked",
+        "3": "Completed",
+        "4": "Failed",
+        "5": "Cancelled"
+    },
+    "theme": {
+        "appearance": "Appearance",
+        "dark": "Dark",
+        "light": "Light",
+        "system": "System"
+    },
+    "view": {
+        "addMemberRecord": "Add member record",
+        "breadcrumb": "Breadcrumb",
+        "confirmArchive": "{name} will move to Archived and remain available by its existing link.",
+        "confirmDelete": "{name} will be permanently deleted. Runtimes that are in use cannot be deleted.",
+        "confirmRemoveMember": "{name} will lose access to this organization.",
+        "confirmTitle": "{action}?",
+        "organizationSettings": "Organization settings"
+    },
+    "workspace": {
+        "archivedNotice": "This organization is archived.",
+        "close": "Close",
+        "createOrganization": "Create organization",
+        "loading": "Loading workspace…",
+        "menu": "Menu",
+        "nav": {
+            "agentRuntimes": "Agent runtimes",
+            "agents": "Agents",
+            "members": "Members",
+            "projects": "Projects",
+            "settings": "Settings"
+        },
+        "navLabel": "Workspace",
+        "organization": "Organization",
+        "organizationNotFound": "Organization not found",
+        "selectOrganization": "Select an organization",
+        "workspaceLoadFailed": "Could not load workspace"
+    }
+}

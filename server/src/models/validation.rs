@@ -1,6 +1,8 @@
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::operations::ErrorCode;
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
     #[error("{field} must not be empty")]
@@ -9,6 +11,23 @@ pub enum ValidationError {
     Invalid { field: &'static str, reason: String },
     #[error("task cannot depend on itself")]
     TaskSelfDependency,
+}
+
+impl ValidationError {
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Empty { .. } => ErrorCode::FieldRequired,
+            Self::Invalid { .. } => ErrorCode::FieldInvalid,
+            Self::TaskSelfDependency => ErrorCode::TaskSelfDependency,
+        }
+    }
+
+    pub fn field(&self) -> Option<&'static str> {
+        match self {
+            Self::Empty { field } | Self::Invalid { field, .. } => Some(field),
+            Self::TaskSelfDependency => None,
+        }
+    }
 }
 
 pub(crate) fn require_non_empty(field: &'static str, value: &str) -> Result<(), ValidationError> {
@@ -68,8 +87,25 @@ pub fn validate_password(password: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+pub fn validate_project(name: &str, location: &str) -> Result<(), ValidationError> {
+    require_non_empty("project name", name)?;
+    require_non_empty("project location", location)
+}
+
+pub fn validate_project_name(name: &str) -> Result<(), ValidationError> {
+    require_non_empty("project name", name)
+}
+
+pub fn validate_project_location(location: &str) -> Result<(), ValidationError> {
+    require_non_empty("project location", location)
+}
+
 pub fn validate_task(title: &str) -> Result<(), ValidationError> {
     require_non_empty("task title", title)
+}
+
+pub fn validate_task_location(location: &str) -> Result<(), ValidationError> {
+    require_non_empty("task location", location)
 }
 
 pub fn validate_task_dependency(
